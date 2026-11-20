@@ -43,7 +43,8 @@ folders. See `docs/production-data-layout.md`.
    ```
 
 5. Run the ingestion once, without the cron container, so that no second run starts
-   halfway (the ingestion has no lock):
+   halfway. (Images from 2026-11-20 on hold a database lock for the whole run and a second
+   run exits at once, see `docs/ingestion-patterns.md`; older images have no lock.)
 
    ```bash
    docker stop outdoor-data-monitoring-ingestion-1
@@ -53,8 +54,9 @@ folders. See `docs/production-data-layout.md`.
    ```
 
    `--entrypoint python3` is needed: the image entrypoint ignores the command and starts
-   cron. Do **not** use `DRY_RUN=true` here: a dry run still writes the `ingestion_log`
-   rows and marks the folders `completed`, so the real run would skip them.
+   cron. With the ingestion from 2026-11-20 on, `DRY_RUN=true` is safe for a preview: it
+   writes no `ingestion_log` row, so the folders stay pending. It still parses every file,
+   so it costs a second full pass.
 
    The whole folder is read again, not only the M-Box file. This is safe (every insert is
    `ON CONFLICT ... DO NOTHING`) but takes about 3 minutes per folder (about 1.5 hours for

@@ -8,7 +8,8 @@ The ingestion service (`ingestion/`) is split into one module per data type. `in
 ingestion/
   constants.py     — shared constants and compiled regexes (BOARDS, CHANNELS, *_FILE_RE, LOCAL_TZ, …)
   timeutil.py      — local_to_utc(): converts the naive local timestamps of the export files to UTC
-  db.py            — get_connection() — reads PG* env vars, returns a psycopg2 connection
+  db.py            — get_connection() — reads PG* env vars, returns a psycopg2 connection;
+                     acquire_run_lock(), release_run_lock() — one ingestion run at a time
   registry.py      — ensure_registry(), build_slot_map(), upsert_{temperature,irradiance,spectral}_sensor()
   mpp.py           — parse_file(), ingest_file(), ingest_mpp_folder()
   temperature.py   — parse_temperature_file(), ingest_temperature_measurements(), ingest_temperature_folder(),
@@ -16,7 +17,8 @@ ingestion/
   irradiance.py    — parse_irradiance_file(), ingest_irradiance_measurements(), ingest_irradiance_folder()
   spectral.py      — parse_spectral_file(), ingest_spectral_measurements(), ingest_spectral_file(),
                      discover_pending_spectral_files()
-  ingest.py        — discover_pending_folders(), process_folder(), main()
+  ingestion_log.py — start_ingestion_log(), finish_ingestion_log() (a dry run writes nothing)
+  ingest.py        — discover_pending_folders(), unmatched_files(), process_folder(), main()
 ```
 
 Each data-type module is fully self-contained: it owns its parser, its DB writer, and (if needed) its sensor-registry upsert. `ingest.py` imports the folder-level functions and wires them together inside `process_folder`.
@@ -29,7 +31,25 @@ Each data-type module is fully self-contained: it owns its parser, its DB writer
   (`output_board<N>_channel<M>.txt`, `m7004_ID_<hex>.txt`, `PT-104_channel_<NN>.txt`). The early
   exports, `all_YYYYMMDD/`, hold the files directly in the folder and use one
   `TemperatureLog*.csv` for all temperature sensors (see "Temperature ingestion"). Other files in
-  those folders (`IDs___*.csv`, `errorLog.txt`, `.picolog` archives, zips) are not ingested.
+  those folders (`IDs___*.csv`, `errorLog*.txt`, `event_log.txt`, `.picolog` archives, zips) are
+  not ingested.
+- **Unknown files are reported.** After a folder is ingested, every file that no module claimed is
+  logged as a warning (`Not ingested, no file type matches it: <folder>/<file>`) unless it matches
+  `IGNORED_FILE_RE` in `constants.py`, the list of files the exporters write next to the data. A
+  new export format therefore shows up in the log instead of being skipped silently, which is how
+  the sun tracker file stayed unread for months. When a new exporter file turns up in the log,
+  add a parser for it or add its name to `IGNORED_FILE_RE`.
+- **The ingestion log decides what is read again.** Every attempt writes a `started` row to
+  `ingestion_log` and ends it as `completed` or `failed` (`ingestion_log.py`); only `completed`
+  folders and files are skipped by later runs. A `DRY_RUN=true` run writes no `ingestion_log`
+  row at all: it parses the files and logs what it would insert, and the folder or file stays
+  pending, so the real run after it reads everything. It does still upsert sensors it meets for
+  the first time, so "dry" means "no measurements and no log progress".
+- **Only one run at a time.** `main()` takes the database advisory lock
+  (`db.acquire_run_lock()`, session-wide, key `INGESTION_LOCK_KEY`) and returns immediately
+  with a warning if another run holds it; the lock is gone as soon as the connection closes,
+  so a crashed run cannot leave a stale lock behind. That covers the hourly cron run, the run
+  on container start and a manual `docker compose run`.
 - **Timestamps are local time.** The measurement software writes naive timestamps in the PC's
   local time (Europe/Berlin). Every parser converts them with `timeutil.local_to_utc()`, so the
   database holds the matching UTC instant. Do not attach `timezone.utc` to a parsed timestamp.

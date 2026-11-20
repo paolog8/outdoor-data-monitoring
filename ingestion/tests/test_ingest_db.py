@@ -7,7 +7,9 @@ Run only against a local/CI database, never production:
 The tests write rows dated 1999 and delete them afterwards.
 """
 import datetime
+import logging
 import os
+from pathlib import Path
 
 import pytest
 
@@ -42,7 +44,9 @@ def _cleanup(connection):
         cur.execute("DELETE FROM mpp_measurement WHERE timestamp < '2000-01-01'")
         cur.execute("DELETE FROM temperature_measurement WHERE timestamp < '2000-01-01'")
         cur.execute("DELETE FROM irradiance_measurement WHERE timestamp < '2000-01-01'")
-        cur.execute("DELETE FROM ingestion_log WHERE folder_name LIKE 'data_1999%' OR folder_name LIKE 'all_1999%'")
+        cur.execute("DELETE FROM ingestion_log WHERE folder_name LIKE 'data_1999%'"
+                    " OR folder_name LIKE 'all_1999%'"
+                    " OR folder_name LIKE 'spectral:test/%'")
     connection.commit()
 
 
@@ -133,6 +137,73 @@ def test_sun_tracker_file_is_ingested_into_its_sensor(conn, tmp_path):
         cur.execute("DELETE FROM irradiance_sensor WHERE id=%s", (sensor_id,))
         cur.execute("DELETE FROM sensor WHERE id=%s", (sensor_id,))
     conn.commit()
+
+
+def test_only_one_ingestion_run_can_hold_the_lock(conn):
+    from db import acquire_run_lock, get_connection, release_run_lock
+
+    second = get_connection()
+    try:
+        assert acquire_run_lock(conn) is True
+        assert acquire_run_lock(second) is False       # a manual run next to the cron run
+        release_run_lock(conn)
+        assert acquire_run_lock(second) is True
+    finally:
+        second.close()                                 # closing the connection frees the lock
+
+    third = get_connection()
+    try:
+        assert acquire_run_lock(third) is True
+    finally:
+        third.close()
+
+
+def test_dry_run_writes_no_ingestion_log_row_and_leaves_the_folder_pending(conn, tmp_path):
+    root = tmp_path / "mppt_temp_irr"
+    data = root / "data_19990712" / "data"
+    data.mkdir(parents=True)
+    (data / "output_board1_channel1.txt").write_bytes(
+        b"1999-01-15T10:00:00\t0.5\t0.2\t0.4\r\n")
+    (data / "PT-104_channel_01.txt").write_bytes(b"1999-01-15T10:00:00\t1000\t0.5\r\n")
+
+    from ingest import discover_pending_folders, process_folder
+
+    process_folder(conn, _slot_map(conn), "data_19990712", root, 1000, True)
+
+    assert _scalar(conn, "SELECT count(*) FROM ingestion_log WHERE folder_name='data_19990712'") == 0
+    assert _scalar(conn, "SELECT count(*) FROM mpp_measurement WHERE timestamp < '2000-01-01'") == 0
+    assert "data_19990712" in discover_pending_folders(conn, root)
+
+    # the real run after the preview ingests the folder and marks it completed
+    process_folder(conn, _slot_map(conn), "data_19990712", root, 1000, False)
+    assert _scalar(conn, "SELECT status FROM ingestion_log WHERE folder_name='data_19990712'") == "completed"
+    assert _scalar(conn, "SELECT count(*) FROM mpp_measurement WHERE timestamp < '2000-01-01'") == 1
+
+
+def test_dry_run_of_a_spectral_file_writes_no_ingestion_log_row(conn, tmp_path):
+    from spectral import ingest_spectral_file
+
+    csv_path = Path(__file__).parent / "fixtures" / "spectral_2026_no_label_row.CSV"
+    ingest_spectral_file(conn, csv_path, "spectral:test/1999.CSV", 1000, True)
+
+    assert _scalar(conn, "SELECT count(*) FROM ingestion_log WHERE folder_name='spectral:test/1999.CSV'") == 0
+
+
+def test_unknown_file_in_an_export_folder_is_reported(conn, tmp_path, caplog):
+    root = tmp_path / "mppt_temp_irr"
+    data = root / "data_19990711" / "data"
+    data.mkdir(parents=True)
+    (data / "output_board1_channel1.txt").write_bytes(
+        b"1999-01-15T10:00:00\t0.5\t0.2\t0.4\r\n")
+    (data / "errorLog.txt").write_text("")      # known, not reported
+    (data / "untitled.txt").write_text("")
+
+    with caplog.at_level(logging.WARNING):
+        status, _ = _run(conn, root, "data_19990711")
+
+    assert status == "completed"
+    assert [r.getMessage() for r in caplog.records if "Not ingested" in r.getMessage()] == \
+        ["Not ingested, no file type matches it: data_19990711/untitled.txt"]
 
 
 def test_early_export_with_temperature_csv(conn, tmp_path):
