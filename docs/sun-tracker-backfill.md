@@ -33,7 +33,8 @@ folders. See `docs/production-data-layout.md`.
    ```
 
 4. Delete the `completed` rows of exactly those folders (expected: 33, `data_20250807` to
-   `data_20261116`, plus any newer ones that were ingested before the deploy):
+   `data_20261116`, plus any newer ones that were ingested before the deploy; the `failed`
+   and `started` rows of the same folders stay):
 
    ```sql
    DELETE FROM ingestion_log
@@ -41,15 +42,28 @@ folders. See `docs/production-data-layout.md`.
      AND folder_name IN ('data_20250807', ... );   -- the list from step 3
    ```
 
-5. Preview, then run:
+5. Run the ingestion once, without the cron container, so that no second run starts
+   halfway (the ingestion has no lock):
 
    ```bash
-   DRY_RUN=true docker compose run --rm ingestion python3 /app/ingest.py
-   docker compose run --rm ingestion python3 /app/ingest.py
+   docker stop outdoor-data-monitoring-ingestion-1
+   docker compose run -d --no-deps --name backfill-mbox --entrypoint python3 ingestion /app/ingest.py
+   docker logs -f backfill-mbox         # when it has exited:
+   docker rm backfill-mbox && docker compose up -d --no-build ingestion
    ```
 
+   `--entrypoint python3` is needed: the image entrypoint ignores the command and starts
+   cron. Do **not** use `DRY_RUN=true` here: a dry run still writes the `ingestion_log`
+   rows and marks the folders `completed`, so the real run would skip them.
+
    The whole folder is read again, not only the M-Box file. This is safe (every insert is
-   `ON CONFLICT ... DO NOTHING`) but takes as long as the first ingestion of those folders.
+   `ON CONFLICT ... DO NOTHING`) but takes about 3 minutes per folder (about 1.5 hours for
+   the 33 folders on the outdoor PC).
+
+   If the PC cannot pull the `python` base image (Docker Hub was unreachable on
+   2026-11-20), build the image on another machine and ship it:
+   `docker build -t outdoor-data-monitoring-ingestion:latest ingestion`, then
+   `docker save ... | gzip | ssh outdoor-wsl 'gunzip | docker load'`.
 
 ## Check
 
