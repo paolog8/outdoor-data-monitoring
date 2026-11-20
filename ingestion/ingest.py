@@ -24,6 +24,7 @@ from constants import (
     TEMP_FILE_RE,
 )
 from db import get_connection
+from ingestion_log import finish_ingestion_log, start_ingestion_log
 from irradiance import ingest_irradiance_folder
 from mpp import ingest_mpp_folder
 from registry import build_slot_map, ensure_registry
@@ -91,14 +92,7 @@ def unmatched_files(folder_path: Path, early: bool) -> list:
 
 def process_folder(conn, slot_map: dict, folder_name: str, data_root: Path, batch_size: int, dry_run: bool):
     """Wraps folder ingestion with ingestion_log lifecycle management."""
-    log_id = None
-    with conn.cursor() as cur:
-        cur.execute(
-            "INSERT INTO ingestion_log (folder_name, status) VALUES (%s, 'started') RETURNING id",
-            (folder_name,),
-        )
-        log_id = cur.fetchone()[0]
-    conn.commit()
+    log_id = start_ingestion_log(conn, folder_name, dry_run)
 
     # Daily exports keep their files in <folder>/data/, the early ones directly in <folder>/.
     early = bool(FOLDER_RE_OLD.match(folder_name))
@@ -106,12 +100,7 @@ def process_folder(conn, slot_map: dict, folder_name: str, data_root: Path, batc
     if not folder_path.is_dir():
         msg = f"Data subdirectory not found: {folder_path}"
         logger.error(msg)
-        with conn.cursor() as cur:
-            cur.execute(
-                "UPDATE ingestion_log SET status='failed', completed_at=now(), error_message=%s WHERE id=%s",
-                (msg, log_id),
-            )
-        conn.commit()
+        finish_ingestion_log(conn, log_id, "failed", error_message=msg)
         return
 
     try:
@@ -121,34 +110,19 @@ def process_folder(conn, slot_map: dict, folder_name: str, data_root: Path, batc
         else:
             n += ingest_temperature_folder(conn, folder_path, batch_size, dry_run)
             n += ingest_irradiance_folder(conn, folder_path, batch_size, dry_run)
-        with conn.cursor() as cur:
-            cur.execute(
-                """
-                UPDATE ingestion_log
-                SET status='completed', completed_at=now(), rows_inserted=%s
-                WHERE id=%s
-                """,
-                (n, log_id),
-            )
-        conn.commit()
+        finish_ingestion_log(conn, log_id, "completed", rows_inserted=n)
         for name in unmatched_files(folder_path, early):
             logger.warning(
                 "Not ingested, no file type matches it: %s/%s", folder_name, name
             )
-        logger.info("Folder %s completed: %d new rows inserted", folder_name, n)
+        if dry_run:
+            logger.info("[DRY RUN] Folder %s stays pending, nothing written", folder_name)
+        else:
+            logger.info("Folder %s completed: %d new rows inserted", folder_name, n)
     except Exception as exc:
         conn.rollback()
         error_msg = str(exc)
-        with conn.cursor() as cur:
-            cur.execute(
-                """
-                UPDATE ingestion_log
-                SET status='failed', completed_at=now(), error_message=%s
-                WHERE id=%s
-                """,
-                (error_msg, log_id),
-            )
-        conn.commit()
+        finish_ingestion_log(conn, log_id, "failed", error_message=error_msg)
         logger.error("Folder %s failed: %s", folder_name, error_msg)
 
 
@@ -169,7 +143,7 @@ def main():
     data_root  = Path(os.environ.get("DATA_ROOT", "/data"))
 
     if dry_run:
-        logger.info("DRY RUN mode — no data will be written to the database")
+        logger.info("DRY RUN mode — no measurements will be written to the database")
 
     if not data_root.is_dir():
         logger.error("DATA_ROOT does not exist or is not a directory: %s", data_root)

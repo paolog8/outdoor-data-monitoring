@@ -63,6 +63,9 @@ run pick it up, or run immediately:
 docker compose run --rm ingestion python3 /app/ingest.py       # DRY_RUN=true to preview
 ```
 
+A `DRY_RUN=true` run parses everything and logs what it would insert, but writes no
+measurements and no `ingestion_log` row: the folders stay pending for the real run.
+
 See `docs/ingestion-patterns.md` for file formats and how to add a new sensor type, and
 `docs/sun-tracker-backfill.md` for refilling the sun tracker data from folders already ingested.
 

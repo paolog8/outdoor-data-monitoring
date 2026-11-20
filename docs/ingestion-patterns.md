@@ -16,6 +16,7 @@ ingestion/
   irradiance.py    — parse_irradiance_file(), ingest_irradiance_measurements(), ingest_irradiance_folder()
   spectral.py      — parse_spectral_file(), ingest_spectral_measurements(), ingest_spectral_file(),
                      discover_pending_spectral_files()
+  ingestion_log.py — start_ingestion_log(), finish_ingestion_log() (a dry run writes nothing)
   ingest.py        — discover_pending_folders(), unmatched_files(), process_folder(), main()
 ```
 
@@ -37,6 +38,12 @@ Each data-type module is fully self-contained: it owns its parser, its DB writer
   new export format therefore shows up in the log instead of being skipped silently, which is how
   the sun tracker file stayed unread for months. When a new exporter file turns up in the log,
   add a parser for it or add its name to `IGNORED_FILE_RE`.
+- **The ingestion log decides what is read again.** Every attempt writes a `started` row to
+  `ingestion_log` and ends it as `completed` or `failed` (`ingestion_log.py`); only `completed`
+  folders and files are skipped by later runs. A `DRY_RUN=true` run writes no `ingestion_log`
+  row at all: it parses the files and logs what it would insert, and the folder or file stays
+  pending, so the real run after it reads everything. It does still upsert sensors it meets for
+  the first time, so "dry" means "no measurements and no log progress".
 - **Timestamps are local time.** The measurement software writes naive timestamps in the PC's
   local time (Europe/Berlin). Every parser converts them with `timeutil.local_to_utc()`, so the
   database holds the matching UTC instant. Do not attach `timezone.utc` to a parsed timestamp.

@@ -5,6 +5,7 @@ from pathlib import Path
 
 import psycopg2.extras
 from constants import SPECTRAL_FILE_RE
+from ingestion_log import finish_ingestion_log, start_ingestion_log
 from registry import upsert_spectral_sensor
 
 logger = logging.getLogger(__name__)
@@ -292,29 +293,13 @@ def ingest_spectral_file(
     conn, csv_path: Path, log_key: str, batch_size: int, dry_run: bool
 ):
     """Wraps spectral file parsing and insertion with ingestion_log lifecycle management."""
-    log_id = None
-    with conn.cursor() as cur:
-        cur.execute(
-            "INSERT INTO ingestion_log (folder_name, status) VALUES (%s, 'started') RETURNING id",
-            (log_key,),
-        )
-        log_id = cur.fetchone()[0]
-    conn.commit()
+    log_id = start_ingestion_log(conn, log_key, dry_run)
 
     try:
         sensor_data = parse_spectral_file(csv_path)
         if not sensor_data:
             logger.info("No valid data in %s", csv_path.name)
-            with conn.cursor() as cur:
-                cur.execute(
-                    """
-                    UPDATE ingestion_log
-                    SET status='completed', completed_at=now(), rows_inserted=0
-                    WHERE id=%s
-                    """,
-                    (log_id,),
-                )
-            conn.commit()
+            finish_ingestion_log(conn, log_id, "completed", rows_inserted=0)
             return
 
         total_inserted = 0
@@ -336,19 +321,13 @@ def ingest_spectral_file(
                 len(info["measurements"]),
             )
 
-        with conn.cursor() as cur:
-            cur.execute(
-                """
-                UPDATE ingestion_log
-                SET status='completed', completed_at=now(), rows_inserted=%s
-                WHERE id=%s
-                """,
-                (total_inserted, log_id),
+        finish_ingestion_log(conn, log_id, "completed", rows_inserted=total_inserted)
+        if dry_run:
+            logger.info("[DRY RUN] Spectral file %s stays pending, nothing written", log_key)
+        else:
+            logger.info(
+                "Spectral file %s completed: %d new rows inserted", log_key, total_inserted
             )
-        conn.commit()
-        logger.info(
-            "Spectral file %s completed: %d new rows inserted", log_key, total_inserted
-        )
 
     except SpectralFileStructureError as exc:
         conn.rollback()
@@ -358,30 +337,12 @@ def ingest_spectral_file(
             csv_path.name,
             exc,
         )
-        with conn.cursor() as cur:
-            cur.execute(
-                """
-                UPDATE ingestion_log
-                SET status='failed', completed_at=now(), error_message=%s
-                WHERE id=%s
-                """,
-                (error_msg, log_id),
-            )
-        conn.commit()
+        finish_ingestion_log(conn, log_id, "failed", error_message=error_msg)
 
     except Exception as exc:
         conn.rollback()
         error_msg = str(exc)
-        with conn.cursor() as cur:
-            cur.execute(
-                """
-                UPDATE ingestion_log
-                SET status='failed', completed_at=now(), error_message=%s
-                WHERE id=%s
-                """,
-                (error_msg, log_id),
-            )
-        conn.commit()
+        finish_ingestion_log(conn, log_id, "failed", error_message=error_msg)
         logger.error("Spectral file %s failed: %s", log_key, error_msg)
 
 
