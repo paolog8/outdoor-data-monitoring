@@ -23,7 +23,7 @@ from constants import (
     TEMP_FILE_OLD_RE,
     TEMP_FILE_RE,
 )
-from db import get_connection
+from db import acquire_run_lock, get_connection, release_run_lock
 from ingestion_log import finish_ingestion_log, start_ingestion_log
 from irradiance import ingest_irradiance_folder
 from mpp import ingest_mpp_folder
@@ -151,6 +151,14 @@ def main():
 
     conn = get_connection()
     try:
+        # One run at a time: the hourly cron run and a manual run would read the same folders
+        # and fight over the same rows.
+        if not acquire_run_lock(conn):
+            logger.warning(
+                "Another ingestion run is still working — leaving this run to it, nothing done"
+            )
+            return
+
         tracker_id = ensure_registry(conn)
         slot_map   = build_slot_map(conn, tracker_id)
         mppt_root  = data_root / "mppt_temp_irr"
@@ -177,6 +185,10 @@ def main():
             else:
                 logger.info("No pending spectral files found.")
     finally:
+        try:
+            release_run_lock(conn)
+        except Exception:
+            logger.exception("Could not release the ingestion lock")
         conn.close()
 
 

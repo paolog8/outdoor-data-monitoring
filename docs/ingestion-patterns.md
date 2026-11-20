@@ -8,7 +8,8 @@ The ingestion service (`ingestion/`) is split into one module per data type. `in
 ingestion/
   constants.py     — shared constants and compiled regexes (BOARDS, CHANNELS, *_FILE_RE, LOCAL_TZ, …)
   timeutil.py      — local_to_utc(): converts the naive local timestamps of the export files to UTC
-  db.py            — get_connection() — reads PG* env vars, returns a psycopg2 connection
+  db.py            — get_connection() — reads PG* env vars, returns a psycopg2 connection;
+                     acquire_run_lock(), release_run_lock() — one ingestion run at a time
   registry.py      — ensure_registry(), build_slot_map(), upsert_{temperature,irradiance,spectral}_sensor()
   mpp.py           — parse_file(), ingest_file(), ingest_mpp_folder()
   temperature.py   — parse_temperature_file(), ingest_temperature_measurements(), ingest_temperature_folder(),
@@ -44,6 +45,11 @@ Each data-type module is fully self-contained: it owns its parser, its DB writer
   row at all: it parses the files and logs what it would insert, and the folder or file stays
   pending, so the real run after it reads everything. It does still upsert sensors it meets for
   the first time, so "dry" means "no measurements and no log progress".
+- **Only one run at a time.** `main()` takes the database advisory lock
+  (`db.acquire_run_lock()`, session-wide, key `INGESTION_LOCK_KEY`) and returns immediately
+  with a warning if another run holds it; the lock is gone as soon as the connection closes,
+  so a crashed run cannot leave a stale lock behind. That covers the hourly cron run, the run
+  on container start and a manual `docker compose run`.
 - **Timestamps are local time.** The measurement software writes naive timestamps in the PC's
   local time (Europe/Berlin). Every parser converts them with `timeutil.local_to_utc()`, so the
   database holds the matching UTC instant. Do not attach `timezone.utc` to a parsed timestamp.

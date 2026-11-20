@@ -43,7 +43,8 @@ folders. See `docs/production-data-layout.md`.
    ```
 
 5. Run the ingestion once, without the cron container, so that no second run starts
-   halfway (the ingestion has no lock):
+   halfway. (Images from 2026-11-20 on hold a database lock for the whole run and a second
+   run exits at once, see `docs/ingestion-patterns.md`; older images have no lock.)
 
    ```bash
    docker stop outdoor-data-monitoring-ingestion-1

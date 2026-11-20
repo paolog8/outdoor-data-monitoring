@@ -139,6 +139,25 @@ def test_sun_tracker_file_is_ingested_into_its_sensor(conn, tmp_path):
     conn.commit()
 
 
+def test_only_one_ingestion_run_can_hold_the_lock(conn):
+    from db import acquire_run_lock, get_connection, release_run_lock
+
+    second = get_connection()
+    try:
+        assert acquire_run_lock(conn) is True
+        assert acquire_run_lock(second) is False       # a manual run next to the cron run
+        release_run_lock(conn)
+        assert acquire_run_lock(second) is True
+    finally:
+        second.close()                                 # closing the connection frees the lock
+
+    third = get_connection()
+    try:
+        assert acquire_run_lock(third) is True
+    finally:
+        third.close()
+
+
 def test_dry_run_writes_no_ingestion_log_row_and_leaves_the_folder_pending(conn, tmp_path):
     root = tmp_path / "mppt_temp_irr"
     data = root / "data_19990712" / "data"
