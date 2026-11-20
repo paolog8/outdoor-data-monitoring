@@ -11,7 +11,18 @@ import os
 import sys
 from pathlib import Path
 
-from constants import DEFAULT_BATCH_SIZE, FOLDER_RE, FOLDER_RE_OLD
+from constants import (
+    BOARDS,
+    CHANNELS,
+    DEFAULT_BATCH_SIZE,
+    FOLDER_RE,
+    FOLDER_RE_OLD,
+    IGNORED_FILE_RE,
+    IRRADIANCE_FILE_RE,
+    MBOX_FILE_RE,
+    TEMP_FILE_OLD_RE,
+    TEMP_FILE_RE,
+)
 from db import get_connection
 from irradiance import ingest_irradiance_folder
 from mpp import ingest_mpp_folder
@@ -20,6 +31,13 @@ from spectral import discover_pending_spectral_files, ingest_spectral_file
 from temperature import ingest_temperature_csv_folder, ingest_temperature_folder
 
 logger = logging.getLogger(__name__)
+
+# The file names ingest_mpp_folder() looks for, it builds them from BOARDS and CHANNELS.
+MPP_FILE_NAMES = {
+    f"output_board{board}_channel{channel}.txt"
+    for board in BOARDS
+    for channel in CHANNELS
+}
 
 
 # ---------------------------------------------------------------------------
@@ -40,6 +58,31 @@ def discover_pending_folders(conn, data_root: Path) -> list:
         completed = {row[0] for row in cur.fetchall()}
 
     return [f for f in all_folders if f not in completed]
+
+
+def unmatched_files(folder_path: Path, early: bool) -> list:
+    """
+    Returns the names of the files in an export folder that no ingestion module picks up.
+
+    A silently skipped file is data that never reaches the database: the sun tracker
+    exports were ignored for months because nobody saw them. Log files, the channel-ID
+    list, Picolog archives and zips are known and ignored, everything else is reported.
+    """
+    names = []
+    for file_path in sorted(folder_path.iterdir()):
+        if not file_path.is_file():
+            continue
+        name = file_path.name
+        if name in MPP_FILE_NAMES:
+            continue
+        if TEMP_FILE_RE.match(name) or IRRADIANCE_FILE_RE.match(name) or MBOX_FILE_RE.match(name):
+            continue
+        if early and TEMP_FILE_OLD_RE.match(name):
+            continue        # the early exports keep all temperatures in one CSV
+        if IGNORED_FILE_RE.match(name):
+            continue
+        names.append(name)
+    return names
 
 
 # ---------------------------------------------------------------------------
@@ -88,6 +131,10 @@ def process_folder(conn, slot_map: dict, folder_name: str, data_root: Path, batc
                 (n, log_id),
             )
         conn.commit()
+        for name in unmatched_files(folder_path, early):
+            logger.warning(
+                "Not ingested, no file type matches it: %s/%s", folder_name, name
+            )
         logger.info("Folder %s completed: %d new rows inserted", folder_name, n)
     except Exception as exc:
         conn.rollback()

@@ -12,6 +12,7 @@ import pytest
 import math
 
 from constants import FOLDER_RE, FOLDER_RE_OLD, IRRADIANCE_FILE_RE, MBOX_FILE_RE, MBOX_RAW_SCALE, TEMP_FILE_OLD_RE
+from ingest import unmatched_files
 from irradiance import parse_irradiance_file
 from mpp import parse_file as parse_mpp_file
 from spectral import SpectralFileStructureError, parse_spectral_file
@@ -238,3 +239,43 @@ def test_old_temperature_file_names(name):
 @pytest.mark.parametrize("name", ["IDs___2021-11-19_17-21-09.csv", "errorLog.txt", "all_20220609.zip"])
 def test_other_old_files_are_ignored(name):
     assert not TEMP_FILE_OLD_RE.match(name)
+
+
+# --- unmatched files in an export folder -------------------------------------
+#
+# Every file an exporter writes is either ingested or explicitly known and ignored. Anything
+# else is reported, so a new export format cannot be skipped silently (the sun tracker file
+# went unnoticed that way).
+
+def test_unmatched_files_reports_unknown_export_files(tmp_path):
+    for name in (
+        "output_board1_channel1.txt",
+        "m7004_ID_1F00000B7284CF28.txt",
+        "PT-104_channel_01.txt",
+        "mbox_ID_S19057654       .txt",
+        "errorLog.txt",
+        "errorLog_PT-104.txt",
+        "event_log.txt",
+        "IDs___2021-11-19_17-21-09.csv",
+        "Feb 9, 2022 1-32-59 PM.picolog",
+        "all_20220609.zip",
+    ):
+        (tmp_path / name).write_text("")
+    (tmp_path / "data").mkdir()                     # subfolders are not files
+    (tmp_path / "untitled.txt").write_text("")
+    (tmp_path / "Pero semi Modules 2024.csv").write_text("")
+
+    assert unmatched_files(tmp_path, early=False) == ["Pero semi Modules 2024.csv", "untitled.txt"]
+
+
+def test_unmatched_files_knows_which_sensor_a_folder_name_is_missing(tmp_path):
+    (tmp_path / "output_board1_channel99.txt").write_text("")   # no such channel
+    assert unmatched_files(tmp_path, early=False) == ["output_board1_channel99.txt"]
+
+
+def test_unmatched_files_keeps_the_early_temperature_csv_only_for_old_folders(tmp_path):
+    name = "TemperatureLog_started_2022-05-14_20-24-40.csv"
+    (tmp_path / name).write_text("")
+    assert unmatched_files(tmp_path, early=True) == []
+    # in a daily export that CSV is not ingested, so it has to be reported there
+    assert unmatched_files(tmp_path, early=False) == [name]

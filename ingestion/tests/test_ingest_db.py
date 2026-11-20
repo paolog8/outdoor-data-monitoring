@@ -7,6 +7,7 @@ Run only against a local/CI database, never production:
 The tests write rows dated 1999 and delete them afterwards.
 """
 import datetime
+import logging
 import os
 
 import pytest
@@ -133,6 +134,23 @@ def test_sun_tracker_file_is_ingested_into_its_sensor(conn, tmp_path):
         cur.execute("DELETE FROM irradiance_sensor WHERE id=%s", (sensor_id,))
         cur.execute("DELETE FROM sensor WHERE id=%s", (sensor_id,))
     conn.commit()
+
+
+def test_unknown_file_in_an_export_folder_is_reported(conn, tmp_path, caplog):
+    root = tmp_path / "mppt_temp_irr"
+    data = root / "data_19990711" / "data"
+    data.mkdir(parents=True)
+    (data / "output_board1_channel1.txt").write_bytes(
+        b"1999-01-15T10:00:00\t0.5\t0.2\t0.4\r\n")
+    (data / "errorLog.txt").write_text("")      # known, not reported
+    (data / "untitled.txt").write_text("")
+
+    with caplog.at_level(logging.WARNING):
+        status, _ = _run(conn, root, "data_19990711")
+
+    assert status == "completed"
+    assert [r.getMessage() for r in caplog.records if "Not ingested" in r.getMessage()] == \
+        ["Not ingested, no file type matches it: data_19990711/untitled.txt"]
 
 
 def test_early_export_with_temperature_csv(conn, tmp_path):

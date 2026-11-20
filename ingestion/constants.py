@@ -20,3 +20,10 @@ MBOX_FILE_RE       = re.compile(r"^mbox_ID_(\S+?)\s*\.txt$")
 # The M-Box writes its raw value in mV as a decimal, the PT-104 files in nV as an integer.
 MBOX_RAW_SCALE     = 1_000_000
 SPECTRAL_FILE_RE   = re.compile(r"^\d{10}\.CSV$", re.IGNORECASE)
+# Files the exporters write next to the measurements, deliberately not ingested: the log file
+# of each logger, the event log of the measurement software, its channel-ID list, Picolog
+# archives and zipped export folders.
+IGNORED_FILE_RE    = re.compile(
+    r"^(errorLog\S*\.txt|event_log\.txt|IDs___\S*\.csv|.+\.picolog|.+\.zip)$",
+    re.IGNORECASE,
+)

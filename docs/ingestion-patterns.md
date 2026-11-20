@@ -16,7 +16,7 @@ ingestion/
   irradiance.py    — parse_irradiance_file(), ingest_irradiance_measurements(), ingest_irradiance_folder()
   spectral.py      — parse_spectral_file(), ingest_spectral_measurements(), ingest_spectral_file(),
                      discover_pending_spectral_files()
-  ingest.py        — discover_pending_folders(), process_folder(), main()
+  ingest.py        — discover_pending_folders(), unmatched_files(), process_folder(), main()
 ```
 
 Each data-type module is fully self-contained: it owns its parser, its DB writer, and (if needed) its sensor-registry upsert. `ingest.py` imports the folder-level functions and wires them together inside `process_folder`.
@@ -29,7 +29,14 @@ Each data-type module is fully self-contained: it owns its parser, its DB writer
   (`output_board<N>_channel<M>.txt`, `m7004_ID_<hex>.txt`, `PT-104_channel_<NN>.txt`). The early
   exports, `all_YYYYMMDD/`, hold the files directly in the folder and use one
   `TemperatureLog*.csv` for all temperature sensors (see "Temperature ingestion"). Other files in
-  those folders (`IDs___*.csv`, `errorLog.txt`, `.picolog` archives, zips) are not ingested.
+  those folders (`IDs___*.csv`, `errorLog*.txt`, `event_log.txt`, `.picolog` archives, zips) are
+  not ingested.
+- **Unknown files are reported.** After a folder is ingested, every file that no module claimed is
+  logged as a warning (`Not ingested, no file type matches it: <folder>/<file>`) unless it matches
+  `IGNORED_FILE_RE` in `constants.py`, the list of files the exporters write next to the data. A
+  new export format therefore shows up in the log instead of being skipped silently, which is how
+  the sun tracker file stayed unread for months. When a new exporter file turns up in the log,
+  add a parser for it or add its name to `IGNORED_FILE_RE`.
 - **Timestamps are local time.** The measurement software writes naive timestamps in the PC's
   local time (Europe/Berlin). Every parser converts them with `timeutil.local_to_utc()`, so the
   database holds the matching UTC instant. Do not attach `timezone.utc` to a parsed timestamp.
