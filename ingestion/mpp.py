@@ -105,13 +105,21 @@ def ingest_mpp_folder(
                     n = ingest_file(cur, slot_id, rows, batch_size, dry_run)
                 conn.commit()
                 total_inserted += n
-                logger.info(
-                    "Committed %d new MPP rows from %s/%s (parsed %d)",
-                    n,
-                    folder_path.parent.name,
-                    file_path.name,
-                    len(rows),
-                )
+                if dry_run:
+                    logger.info(
+                        "[DRY RUN] Parsed %d MPP rows from %s/%s, nothing written",
+                        len(rows),
+                        folder_path.parent.name,
+                        file_path.name,
+                    )
+                else:
+                    logger.info(
+                        "Committed %d new MPP rows from %s/%s (parsed %d)",
+                        n,
+                        folder_path.parent.name,
+                        file_path.name,
+                        len(rows),
+                    )
             except Exception:
                 conn.rollback()
                 logger.exception("Failed to ingest %s — rolled back", file_path.name)

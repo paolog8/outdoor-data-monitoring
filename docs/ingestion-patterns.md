@@ -44,7 +44,10 @@ Each data-type module is fully self-contained: it owns its parser, its DB writer
   folders and files are skipped by later runs. A `DRY_RUN=true` run writes no `ingestion_log`
   row at all: it parses the files and logs what it would insert, and the folder or file stays
   pending, so the real run after it reads everything. It does still upsert sensors it meets for
-  the first time, so "dry" means "no measurements and no log progress".
+  the first time, so "dry" means "no measurements and no log progress". Each file ends with
+  `[DRY RUN] Parsed <n> <type> rows from <folder>/<file>, nothing written`; the real run logs
+  `Committed <m> new <type> rows ... (parsed <n>)`, and `<m>` is 0 when the rows were already
+  there.
 - **Only one run at a time.** `main()` takes the database advisory lock
   (`db.acquire_run_lock()`, session-wide, key `INGESTION_LOCK_KEY`) and returns immediately
   with a warning if another run holds it; the lock is gone as soon as the connection closes,
