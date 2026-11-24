@@ -9,7 +9,8 @@ No live database was available while this was written (no Docker in this environ
 so the check is static: migrations `V19`, `V20`, `V35`, `V39`, `V43`, the ingestion
 code, and a check that the parameter adaptation used by `psycopg2` produces values
 PostgreSQL accepts. The last live step — applying the migrations and inserting a real
-file — still has to be done on the dev stack.
+file — still has to be done on the dev stack. (The axis check and the `Merge` head have
+since been exercised against the dev database by the two database tests named below.)
 
 ## What the schema provides
 
@@ -42,16 +43,21 @@ So the numeric content of both file layouts fits without a schema change.
    first wins, and the row then misstates the other files. Either normalise the name
    during parsing, or keep the instrument per measurement.
 2. **Wavelength axis is written once.** `upsert_spectral_sensor` backfills
-   `wavelengths_nm` only when it is still NULL. Ingestion now compares the parsed axis
-   with the stored one (`verify_wavelength_axis()` in `ingestion/spectral.py`) and fails
-   the file with a `wavelength axis mismatch` in `ingestion_log` instead of storing its
-   arrays against the old axis.
+   `wavelengths_nm` only when it is still NULL. Ingestion compares the parsed axis with
+   the stored one (`verify_wavelength_axis()` in `ingestion/spectral.py`) before the
+   first measurement row is written, and fails the file with a `wavelength axis
+   mismatch` in `ingestion_log` instead of storing its arrays against the old axis. The
+   comparison uses the two decimals of `NUMERIC(7,2)`, so an axis written with more
+   decimals is still recognised on the next run instead of failing forever.
 3. **`Merge` is stored as a third sensor head.** That follows the earlier decision to
    treat `Merge` as a sensor of its own, and the schema supports it, but it only exists
    in the 2018 files. The ingestion path registers every model in the `Sensor` row, so
    `Merge` gets its own `spectral_sensor` row (`serial_number = 'Merge'`) and its
    measurements are stored as the file has them, not derived from the two heads. Queries
-   have to filter on `model`.
+   have to filter on `model`. Covered by
+   `test_spectral_merge_column_is_stored_as_its_own_sensor` in
+   `ingestion/tests/test_ingest_db.py`, which registers its heads under `TEST-` names so
+   a test run does not leave a head behind that the real files would fail on.
 4. **No combined spectrum for 2025+ files.** MS-711 and MS-712 overlap between ~882 and
    ~1117 nm, so summing them roughly doubles the irradiance there, and the instrument's
    own `Merge` column is not a sum either. `docs/ingestion-patterns.md` therefore

@@ -1,6 +1,7 @@
 import csv
 import datetime
 import logging
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from pathlib import Path
 
 import psycopg2.extras
@@ -30,6 +31,17 @@ class SpectralAxisMismatchError(ValueError):
     """Raised when a file's wavelength axis differs from the axis stored for its sensor."""
 
 
+# spectral_sensor.wavelengths_nm is NUMERIC(7,2) (migration V19): PostgreSQL rounds every
+# axis it stores to two decimals. The comparison has to use the same precision, otherwise
+# a file with a finer axis would be rejected on every run although its axis was stored.
+AXIS_STEP = Decimal("0.01")
+
+
+def _stored_axis_value(wavelength) -> Decimal:
+    """Rounds one wavelength to the precision the database keeps it with."""
+    return Decimal(repr(float(wavelength))).quantize(AXIS_STEP, rounding=ROUND_HALF_UP)
+
+
 def describe_axis(wavelengths: list) -> str:
     """Short human-readable description of a wavelength axis, for log messages."""
     if not wavelengths:
@@ -38,11 +50,35 @@ def describe_axis(wavelengths: list) -> str:
     return f"{values[0]:g}-{values[-1]:g} nm, {len(values)} points"
 
 
+def describe_axis_difference(stored: list, parsed: list) -> str:
+    """
+    Names the first wavelength at which two axes of equal length differ, so the log line
+    of a mismatch says more than "both are 300-1800 nm, 1501 points".
+    """
+    for point, (stored_wl, parsed_wl) in enumerate(zip(stored, parsed), start=1):
+        if _stored_axis_value(stored_wl) != _stored_axis_value(parsed_wl):
+            return (
+                f"first difference at point {point} of {len(stored)}: "
+                f"stored {float(stored_wl):g} vs file {float(parsed_wl):g} nm"
+            )
+    return "no difference"
+
+
 def axis_matches(stored: list, parsed: list) -> bool:
-    """True when two wavelength axes have the same length and every point is equal."""
+    """
+    True when two wavelength axes have the same length and every point is equal once
+    rounded to the two decimals `NUMERIC(7,2)` stores. Non-numeric values count as a
+    mismatch instead of raising.
+    """
     if stored is None or len(stored) != len(parsed):
         return False
-    return all(float(a) == float(b) for a, b in zip(stored, parsed))
+    try:
+        return all(
+            _stored_axis_value(a) == _stored_axis_value(b)
+            for a, b in zip(stored, parsed)
+        )
+    except (InvalidOperation, TypeError, ValueError):
+        return False
 
 
 def verify_wavelength_axis(conn, sensor_id: int, model: str, wavelengths: list) -> None:
@@ -61,10 +97,13 @@ def verify_wavelength_axis(conn, sensor_id: int, model: str, wavelengths: list) 
         row = cur.fetchone()
     stored = row[0] if row else None
     if stored is not None and not axis_matches(stored, wavelengths):
-        raise SpectralAxisMismatchError(
+        message = (
             f"{model}: stored axis {describe_axis(stored)} differs from the file's "
             f"{describe_axis(wavelengths)}"
         )
+        if len(stored) == len(wavelengths):
+            message += f" ({describe_axis_difference(stored, wavelengths)})"
+        raise SpectralAxisMismatchError(message)
 
 
 def _strip_trailing_empty_column(reader: list) -> list:
@@ -346,12 +385,19 @@ def ingest_spectral_file(
             finish_ingestion_log(conn, log_id, "completed", rows_inserted=0)
             return
 
-        total_inserted = 0
+        # Register every head and check every axis before a single measurement row is
+        # written, so a file whose axis does not match leaves no partial data behind
+        # (only the head registration, which carries no measurements).
+        sensors = []
         for model, info in sensor_data.items():
             sensor_id = upsert_spectral_sensor(
                 conn, model, info["instrument"], info["wavelengths"]
             )
             verify_wavelength_axis(conn, sensor_id, model, info["wavelengths"])
+            sensors.append((model, info, sensor_id))
+
+        total_inserted = 0
+        for model, info, sensor_id in sensors:
             with conn.cursor() as cur:
                 n = ingest_spectral_measurements(
                     cur, sensor_id, info["measurements"], batch_size, dry_run

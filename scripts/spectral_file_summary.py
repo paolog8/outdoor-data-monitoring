@@ -20,12 +20,13 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "ingestion"))
 
-from constants import SPECTRAL_FILE_RE  # noqa: E402
+from constants import LOCAL_TZ, SPECTRAL_FILE_RE  # noqa: E402
 from spectral import (  # noqa: E402
     SpectralFileStructureError,
     describe_axis,
     parse_spectral_file,
 )
+from timeutil import utc_to_local  # noqa: E402
 
 
 def spectral_files(paths: list) -> list:
@@ -66,8 +67,13 @@ def print_summary(path: Path, data: dict, indent: str = "  ") -> None:
               f"{len(info['measurements'])} measurements")
     timestamps = [m[0] for info in data.values() for m in info["measurements"]]
     if timestamps:
-        print(f"{indent}timestamps: {min(timestamps):%Y-%m-%d %H:%M:%S} .. "
-              f"{max(timestamps):%Y-%m-%d %H:%M:%S} (file's own clock)")
+        # The parser returns UTC; the file writes its own local clock. Show both so this
+        # line can be compared with the header and with the stored rows.
+        first, last = min(timestamps), max(timestamps)
+        local_first, local_last = utc_to_local(first), utc_to_local(last)
+        print(f"{indent}timestamps: {local_first:%Y-%m-%d %H:%M:%S} .. "
+              f"{local_last:%Y-%m-%d %H:%M:%S} local ({LOCAL_TZ}), "
+              f"{first:%Y-%m-%d %H:%M:%S} .. {last:%Y-%m-%d %H:%M:%S} UTC")
 
 
 def main(argv=None) -> int:
