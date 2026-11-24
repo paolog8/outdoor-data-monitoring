@@ -138,7 +138,9 @@ production database and container history are not reachable from here.
 
    ```bash
    docker inspect -f '{{.State.StartedAt}}' "$(docker compose ps -q ingestion)"
-   docker compose logs ingestion | grep -n data_20260813
+   # cron writes the hourly runs of the container here; the run at container start is in
+   # `docker compose logs ingestion` instead
+   docker compose exec ingestion grep -n data_20260813 /var/log/ingest.log
    ```
 
    A `StartedAt` shortly after 2026-08-13 18:04 supports the deploy-restart explanation.
