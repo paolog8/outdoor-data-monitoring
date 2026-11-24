@@ -254,3 +254,25 @@ def test_spectral_file_with_a_different_wavelength_axis_fails(conn, tmp_path):
     assert _scalar(conn, """SELECT count(*) FROM spectral_measurement m
                              JOIN spectral_sensor s ON s.id = m.spectral_sensor_id
                              WHERE s.serial_number = 'TEST-AXIS-711'""") == 0
+
+
+def test_spectral_merge_column_is_stored_as_its_own_sensor(conn):
+    from spectral import ingest_spectral_file
+
+    csv_path = Path(__file__).parent / "fixtures" / "spectral_2018_with_label_row.CSV"
+    ingest_spectral_file(conn, csv_path, "spectral:test/1998-merge.CSV", 1000, False)
+
+    assert _scalar(conn, """SELECT count(*) FROM spectral_sensor
+                             WHERE serial_number IN ('MS-711', 'MS-712', 'Merge')""") == 3
+    assert _scalar(conn, """SELECT instrument FROM spectral_sensor
+                             WHERE serial_number = 'Merge'""") == "EKO WISER"
+    assert _scalar(conn, """SELECT array_length(wavelengths_nm, 1) FROM spectral_sensor
+                             WHERE serial_number = 'Merge'""") == 3
+    assert _scalar(conn, """SELECT count(*) FROM spectral_measurement m
+                             JOIN spectral_sensor s ON s.id = m.spectral_sensor_id
+                             WHERE s.serial_number = 'Merge'""") == 2
+    # Merge is stored as the file has it (22.08 at 300 nm), not derived from the two heads.
+    assert _scalar(conn, """SELECT m.irradiance_w_m2_um[1] FROM spectral_measurement m
+                             JOIN spectral_sensor s ON s.id = m.spectral_sensor_id
+                             WHERE s.serial_number = 'Merge'
+                             ORDER BY m.timestamp LIMIT 1""") == 22.08

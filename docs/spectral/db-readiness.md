@@ -48,8 +48,10 @@ So the numeric content of both file layouts fits without a schema change.
    arrays against the old axis.
 3. **`Merge` is stored as a third sensor head.** That follows the earlier decision to
    treat `Merge` as a sensor of its own, and the schema supports it, but it only exists
-   in the 2018 files. Queries have to filter on `model`, and nothing marks the row as a
-   derived quantity.
+   in the 2018 files. The ingestion path registers every model in the `Sensor` row, so
+   `Merge` gets its own `spectral_sensor` row (`serial_number = 'Merge'`) and its
+   measurements are stored as the file has them, not derived from the two heads. Queries
+   have to filter on `model`.
 4. **No combined spectrum for 2025+ files.** The recipe in
    `docs/ingestion-patterns.md` sums MS-711 and MS-712 in the overlap, which roughly
    doubles the irradiance there; the instrument's own `Merge` column is not a sum
