@@ -180,6 +180,50 @@ def test_dry_run_writes_no_ingestion_log_row_and_leaves_the_folder_pending(conn,
     assert _scalar(conn, "SELECT count(*) FROM mpp_measurement WHERE timestamp < '2000-01-01'") == 1
 
 
+def test_an_unreadable_file_leaves_a_failed_ingestion_log_row(conn, tmp_path, caplog):
+    """A file the parser cannot open aborts the folder; the attempt must be recorded as failed."""
+    root = tmp_path / "mppt_temp_irr"
+    data = root / "data_19990713" / "data"
+    data.mkdir(parents=True)
+    (data / "output_board1_channel1.txt").mkdir()      # open() on it raises
+
+    from ingest import discover_pending_folders, process_folder
+
+    with caplog.at_level(logging.ERROR):
+        process_folder(conn, _slot_map(conn), "data_19990713", root, 1000, False)
+
+    with conn.cursor() as cur:
+        cur.execute("""SELECT status, rows_inserted, error_message FROM ingestion_log
+                       WHERE folder_name = 'data_19990713' ORDER BY id DESC LIMIT 1""")
+        status, rows_inserted, error_message = cur.fetchone()
+    assert status == "failed"
+    assert rows_inserted is None
+    assert error_message
+    # a failed folder is not 'completed', so the next run reads it again
+    assert "data_19990713" in discover_pending_folders(conn, root)
+    reported = [r.getMessage() for r in caplog.records if "failed" in r.getMessage()]
+    assert len(reported) == 1 and reported[0].startswith("Folder data_19990713 failed")
+
+
+def test_a_folder_without_its_data_subdirectory_leaves_a_failed_row(conn, tmp_path):
+    """An export folder whose data/ directory is missing is recorded as failed, not completed."""
+    root = tmp_path / "mppt_temp_irr"
+    (root / "data_19990714").mkdir(parents=True)
+
+    from ingest import discover_pending_folders, process_folder
+
+    process_folder(conn, _slot_map(conn), "data_19990714", root, 1000, False)
+
+    with conn.cursor() as cur:
+        cur.execute("""SELECT status, completed_at, error_message FROM ingestion_log
+                       WHERE folder_name = 'data_19990714' ORDER BY id DESC LIMIT 1""")
+        status, completed_at, error_message = cur.fetchone()
+    assert status == "failed"
+    assert completed_at is not None
+    assert error_message.startswith("Data subdirectory not found")
+    assert "data_19990714" in discover_pending_folders(conn, root)
+
+
 def test_dry_run_of_a_spectral_file_writes_no_ingestion_log_row(conn, tmp_path):
     from spectral import ingest_spectral_file
 
