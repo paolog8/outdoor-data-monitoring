@@ -52,11 +52,11 @@ So the numeric content of both file layouts fits without a schema change.
    `Merge` gets its own `spectral_sensor` row (`serial_number = 'Merge'`) and its
    measurements are stored as the file has them, not derived from the two heads. Queries
    have to filter on `model`.
-4. **No combined spectrum for 2025+ files.** The recipe in
-   `docs/ingestion-patterns.md` sums MS-711 and MS-712 in the overlap, which roughly
-   doubles the irradiance there; the instrument's own `Merge` column is not a sum
-   either. This is a query/documentation question rather than a schema gap, but the
-   current documented query gives wrong numbers.
+4. **No combined spectrum for 2025+ files.** MS-711 and MS-712 overlap between ~882 and
+   ~1117 nm, so summing them roughly doubles the irradiance there, and the instrument's
+   own `Merge` column is not a sum either. `docs/ingestion-patterns.md` therefore
+   documents the three columns as separate sensors and no longer suggests a sum; how to
+   derive a combined spectrum is an open question, not a schema gap.
 5. **Timestamps.** `TIMESTAMPTZ` is the right type, but `ingestion/spectral.py` marks
    the file's naive times as UTC while every other parser treats naive times as
    `Europe/Berlin` and converts. The database cannot detect this, so it only shows up

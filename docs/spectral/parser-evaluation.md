@@ -80,9 +80,10 @@ either head: up to 1117 nm it follows MS-711, from 882 nm it follows MS-712, and
 882–1117 nm overlap it is close to but not equal to MS-711 (e.g. 645.33 vs 607.65 from
 MS-712, stored 644.58). It looks like an instrument-side merged spectrum with its own
 correction, not a plain sum or selection. Files from 2025 onward carry only the two
-head columns, so a combined spectrum has to be derived at query time — and summing the
-two heads, as `docs/ingestion-patterns.md` currently suggests, would roughly double the
-irradiance in the overlap region.
+head columns, so a combined spectrum would have to be derived at query time — and
+summing the two heads, as `docs/ingestion-patterns.md` suggested at the time, would
+roughly double the irradiance in the overlap region. The docs now keep the three
+columns apart and leave a combined spectrum as an open question.
 
 ## Comparison with `ingestion/spectral.py`
 

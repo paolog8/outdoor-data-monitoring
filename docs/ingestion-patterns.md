@@ -259,7 +259,8 @@ Spectral files are EKO WISER 35 CSVs placed in `data/spectral_data/<YEAR>/<YYYYM
 Each file contains one hour of measurements at 5-minute intervals for two sensor heads:
 MS-711 (short wavelengths, ~300–1117 nm) and MS-712 (long wavelengths, ~882–1800 nm).
 Older exports (e.g. 2018) add a third, instrument-merged column per timestamp named
-`Merge`.
+`Merge`. The three are separate sensors of equal standing, each stored in its own
+`spectral_sensor` row; no combined spectrum is derived (see "No combined spectrum").
 
 ### File format
 
@@ -314,20 +315,35 @@ WHERE m.timestamp = '2026-02-01 12:00:00+00'
 ORDER BY s.model, w.wavelength_nm;
 ```
 
-### Combined spectrum (sum in overlap region)
+### Selecting a spectrum
 
-MS-711 and MS-712 overlap between ~882–1117 nm. The combined spectrum is computed at query time
-by summing both sensors' irradiance values at each shared wavelength:
+Each column of the file is its own sensor and its own `spectral_sensor` row. Query one
+sensor by model:
 
 ```sql
-SELECT wavelength_nm, SUM(irr) AS combined_irradiance_w_m2_um
+SELECT w.wavelength_nm, w.irr
 FROM spectral_measurement m
 JOIN spectral_sensor s ON s.id = m.spectral_sensor_id
 JOIN LATERAL unnest(s.wavelengths_nm, m.irradiance_w_m2_um) AS w(wavelength_nm, irr) ON true
 WHERE m.timestamp = '2026-02-01 12:00:00+00'
-GROUP BY wavelength_nm
-ORDER BY wavelength_nm;
+  AND s.model = 'MS-711'
+ORDER BY w.wavelength_nm;
 ```
+
+To overlay the heads, select both (or all three, where `Merge` exists) and keep them
+apart with `ORDER BY s.model, w.wavelength_nm` instead of combining their arrays.
+
+### No combined spectrum
+
+Do not add MS-711 and MS-712: their ranges overlap between ~882 and ~1117 nm, so a sum
+roughly doubles the irradiance there. The 2018 files' `Merge` column is not a sum either:
+below 882 nm it follows MS-711, above 1117 nm MS-712, and in the overlap it is close to
+but not equal to MS-711 (645.33 from MS-711, 607.65 from MS-712, 644.58 stored in
+`Merge`). It is an instrument-side merged spectrum with its own correction.
+
+No combined spectrum is therefore derived at ingestion or documented here. How to derive
+one from the two heads — including whether `Merge` can be reproduced in SQL — is still
+an open question; until it is settled, select the heads separately.
 
 ### Ingestion tracking
 
