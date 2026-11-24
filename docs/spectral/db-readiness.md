@@ -57,10 +57,11 @@ So the numeric content of both file layouts fits without a schema change.
    own `Merge` column is not a sum either. `docs/ingestion-patterns.md` therefore
    documents the three columns as separate sensors and no longer suggests a sum; how to
    derive a combined spectrum is an open question, not a schema gap.
-5. **Timestamps.** `TIMESTAMPTZ` is the right type, but `ingestion/spectral.py` marks
-   the file's naive times as UTC while every other parser treats naive times as
-   `Europe/Berlin` and converts. The database cannot detect this, so it only shows up
-   when spectra are compared with MPP or irradiance measurements.
+5. **Timestamps.** `TIMESTAMPTZ` is the right type and `ingestion/spectral.py` converts
+   the file's naive local times with `local_to_utc()` like every other parser (decision
+   of 2026-11-20: WISER times are `Europe/Berlin`). The database cannot detect a wrong
+   time zone, so the conversion only shows when spectra are compared with MPP or
+   irradiance measurements.
 6. **Storage size.** One measurement row carries the full 300–1800 nm axis: about
    12 kB of array data per row, roughly 2.5 GB per year for two heads at five-minute
    intervals before compression. No table in this database has a compression or
@@ -76,5 +77,5 @@ So the numeric content of both file layouts fits without a schema change.
 The database is ready to store spectral data: it has a place for every value in the
 files, a working idempotency key, and the registry and ingestion-log integration that
 the other sensor types use. What is missing is on the ingestion side — the instrument
-name and time-zone assumptions need to be settled (the 2025+ layout and the axis check
-are done). No migration is required for the data itself.
+name assumption needs to be settled (the 2025+ layout, the axis check and the time-zone
+conversion are done). No migration is required for the data itself.

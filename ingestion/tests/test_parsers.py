@@ -152,8 +152,8 @@ def test_old_temperature_csv_skips_empty_and_invalid_cells(tmp_path):
 # Two layouts are in the exports: 2025+ files have 7 header rows and start the data
 # at row 7, older files have a 'Wavelength(nm)' label row in row 7. Both must parse to
 # the same wavelength axis; the label row must not be mistaken for data or vice versa.
-# The timestamps are compared as wall-clock values on purpose: which time zone the
-# WISER writes is still open.
+# The WISER writes naive local time, so the timestamps must come out as UTC like every
+# other export (winter +1, summer +2).
 
 def test_spectral_2025_layout_starts_at_300_nm():
     data = parse_spectral_file(FIXTURES / "spectral_2026_no_label_row.CSV")
@@ -162,13 +162,13 @@ def test_spectral_2025_layout_starts_at_300_nm():
     assert data["MS-711"]["instrument"] == "EKO WISER 35"
 
     ts, irr, exp_ms, temp_c, power_v = data["MS-711"]["measurements"][0]
-    assert ts.replace(tzinfo=None) == datetime.datetime(2026, 2, 1, 12, 0)
+    assert ts == utc(2026, 2, 1, 11, 0)     # 12:00 local time in winter
     assert irr[:2] == [0.37, 0.47]          # the 300 nm row must not be skipped
     assert math.isnan(irr[2])
     assert (exp_ms, temp_c, power_v) == (500, 23.9, 5.9)
 
     ts, irr, *_ = data["MS-711"]["measurements"][1]
-    assert ts.replace(tzinfo=None) == datetime.datetime(2026, 2, 1, 12, 5)
+    assert ts == utc(2026, 2, 1, 11, 5)
     assert irr[:2] == [0.38, 0.42]
 
 
@@ -185,6 +185,7 @@ def test_spectral_2018_layout_with_label_row():
     assert set(data) == {"MS-711", "MS-712", "Merge"}
     assert data["MS-711"]["wavelengths"] == [300.0, 301.0, 1800.0]
     assert data["MS-711"]["instrument"] == "EKO WISER"
+    assert data["MS-711"]["measurements"][0][0] == utc(2018, 8, 7, 10, 20, 27)  # summer +2
     assert data["MS-711"]["measurements"][0][1][:2] == [22.08, 25.37]
     irr_712 = data["MS-712"]["measurements"][0][1]
     assert math.isnan(irr_712[0]) and math.isnan(irr_712[1])

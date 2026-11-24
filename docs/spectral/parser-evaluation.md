@@ -93,12 +93,13 @@ keeps exposure time, sensor temperature and power per measurement, which the not
 discards.
 
 Timestamps are the other visible difference. The notebook keeps the naive local
-values. `ingestion/spectral.py` attaches `tzinfo=UTC` to the same values instead of
-converting from `Europe/Berlin` like the MPP, temperature and irradiance parsers do, so
-the two parsers disagree by the DST offset. Nothing in the CSV states whether the WISER
-clock runs on local or UTC time, and the diurnal shape of the two files available does
-not settle it (both hours were partly cloudy). This needs to be settled before
-historical spectra are aligned with other measurements.
+values. At the time of the run `ingestion/spectral.py` attached `tzinfo=UTC` to the same
+values instead of converting from `Europe/Berlin` like the MPP, temperature and
+irradiance parsers did, so the two parsers disagreed by the DST offset. Nothing in the
+CSV states whether the WISER clock runs on local or UTC time, and the diurnal shape of
+the two files available did not settle it (both hours were partly cloudy). The decision
+of 2026-11-20 treats WISER times as local time, and the parser now converts them with
+`local_to_utc()` like the other parsers.
 
 For the 2026 file the comparison cannot be made at the time of the run:
 `ingestion/spectral.py` rejected the file with

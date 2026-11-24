@@ -7,6 +7,7 @@ import psycopg2.extras
 from constants import SPECTRAL_FILE_RE
 from ingestion_log import finish_ingestion_log, start_ingestion_log
 from registry import upsert_spectral_sensor
+from timeutil import local_to_utc
 
 logger = logging.getLogger(__name__)
 
@@ -145,7 +146,8 @@ def parse_spectral_file(file_path: Path) -> dict:
 
     CSV layout:
       Row 0: Date          — first data cell holds the date ('2026/02/01'); repeated at odd cols
-      Row 1: Time          — time per column; only populated at odd columns, empty at even
+      Row 1: Time          — time per column (naive local time, Europe/Berlin); only
+                             populated at odd columns, empty at even
       Row 2: Memo          — instrument name ('EKO WISER', 'EKO WISER 35')
       Row 3: Sensor        — model name per column ('MS-711', 'MS-712' or 'Merge'), all filled
       Row 4: Exposure Time — integer ms per column
@@ -154,6 +156,9 @@ def parse_spectral_file(file_path: Path) -> dict:
       Row 7: Column labels — 'Wavelength(nm)', 'Irradiance(W/m2/um)' x N; only in older
                              exports, the 2025+ exports start the data here
       Row 7/8+: Data       — wavelength in col 0; irradiance values in cols 1-N (empty = inactive)
+
+    Dates and times are naive local time and are converted with `local_to_utc()`, like in
+    every other parser.
 
     Returns a dict keyed by sensor model:
         {
@@ -217,9 +222,7 @@ def parse_spectral_file(file_path: Path) -> dict:
         try:
             date_obj = datetime.datetime.strptime(dates[i], "%Y/%m/%d").date()
             time_obj = datetime.time.fromisoformat(times_ff[i])
-            ts = datetime.datetime.combine(
-                date_obj, time_obj, tzinfo=datetime.timezone.utc
-            )
+            ts = local_to_utc(datetime.datetime.combine(date_obj, time_obj))
         except (ValueError, IndexError, TypeError):
             col_ctx.append(None)
             continue
