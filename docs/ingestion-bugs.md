@@ -96,9 +96,10 @@ WHERE timestamp >= '2026-07-23 16:22:32+00' AND timestamp <= '2026-08-03 09:03:2
 `completed` or `failed` with `completed_at` and the row count or error. The `started` row is
 written and committed before any file is read; the outcome is written in a second transaction.
 Nothing completes a row if the process dies in between — a container stop or restart, an
-out-of-memory kill, a `kill -9`, or the host going down. There is no timeout and no cleanup for
-such rows, and a `started` row is not treated as "completed", so it does not stop the folder
-from being read again (a later run writes a new row and, if it succeeds, a `completed` one).
+out-of-memory kill, a `kill -9`, or the host going down. A `started` row is not treated as
+"completed", so it does not stop the folder from being read again (a later run writes a new
+row and, if it succeeds, a `completed` one), and the next run closes the row as `failed`
+(see the last section of this part).
 
 The row therefore means: "a run began this folder and was killed before it could record an
 outcome", not "the folder is being ingested now".
@@ -181,9 +182,16 @@ production database and container history are not reachable from here.
    A row in this list whose folder is not in the database at all is lost data, not just a
    cosmetic log entry.
 
-### Possible follow-up (not done here)
+### Abandoned `started` rows are closed by the next run
 
-Marking abandoned `started` rows as `failed` at the start of a run (or a small view that lists
-`started` rows older than the longest plausible run) would make this class of row
-self-explanatory. It is not implemented: the right timeout depends on how long a run over a
-full backlog takes, which is a production measurement.
+Since 2026-11-24 the start of a run marks every `started` row as `failed` with
+`error_message = 'interrupted: the run ended without recording an outcome'`
+(`ingestion_log.close_interrupted_runs()`). No timeout is needed: only the run that holds the
+lock (`db.acquire_run_lock()`) writes `started` rows, so when a run has the lock every
+leftover `started` row belongs to a process that is gone. A dry run writes nothing and only
+logs that it would do this.
+
+The row still means "this folder has no outcome from that attempt", so the folder is read
+again; what changes is that a folder can no longer look like it is being ingested right now.
+Query 5 above therefore only finds rows of a run that is still going, plus rows written
+before this change.

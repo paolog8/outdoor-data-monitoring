@@ -24,7 +24,7 @@ from constants import (
     TEMP_FILE_RE,
 )
 from db import acquire_run_lock, get_connection, release_run_lock
-from ingestion_log import finish_ingestion_log, start_ingestion_log
+from ingestion_log import close_interrupted_runs, finish_ingestion_log, start_ingestion_log
 from irradiance import ingest_irradiance_folder
 from mpp import ingest_mpp_folder
 from registry import build_slot_map, ensure_registry
@@ -158,6 +158,16 @@ def main():
                 "Another ingestion run is still working — leaving this run to it, nothing done"
             )
             return
+
+        if dry_run:
+            logger.info("[DRY RUN] Would mark interrupted runs as failed, nothing written")
+        else:
+            interrupted = close_interrupted_runs(conn)
+            if interrupted:
+                logger.warning(
+                    "Marked %d interrupted run(s) as failed: %s",
+                    len(interrupted), interrupted,
+                )
 
         tracker_id = ensure_registry(conn)
         slot_map   = build_slot_map(conn, tracker_id)

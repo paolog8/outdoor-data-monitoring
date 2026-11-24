@@ -178,6 +178,33 @@ def test_only_one_ingestion_run_can_hold_the_lock(conn):
         third.close()
 
 
+def test_a_started_row_of_a_killed_run_is_marked_as_failed_at_the_next_start(conn):
+    """A killed run leaves its row 'started'; the next run's start closes it.
+
+    Without this the row stays 'started' forever and a folder looks like it is being
+    ingested right now, which is how data_20260813 was read in production.
+    """
+    from ingestion_log import close_interrupted_runs, finish_ingestion_log, start_ingestion_log
+
+    killed = start_ingestion_log(conn, "data_19990901", dry_run=False)
+    finished = start_ingestion_log(conn, "data_19990902", dry_run=False)
+    finish_ingestion_log(conn, finished, "completed", rows_inserted=3)
+
+    assert "data_19990901" in close_interrupted_runs(conn)
+
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT status, completed_at, error_message FROM ingestion_log WHERE id = %s",
+            (killed,),
+        )
+        status, completed_at, error_message = cur.fetchone()
+    assert status == "failed"
+    assert completed_at is not None
+    assert error_message.startswith("interrupted")
+    # the row that already had an outcome keeps it
+    assert _scalar(conn, "SELECT status FROM ingestion_log WHERE id = %s", (finished,)) == "completed"
+
+
 def test_dry_run_writes_no_ingestion_log_row_and_leaves_the_folder_pending(conn, tmp_path):
     root = tmp_path / "mppt_temp_irr"
     data = root / "data_19990712" / "data"

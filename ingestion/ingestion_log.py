@@ -43,3 +43,30 @@ def finish_ingestion_log(conn, log_id, status: str, rows_inserted=None, error_me
             (status, rows_inserted, error_message, log_id),
         )
     conn.commit()
+
+
+INTERRUPTED_MESSAGE = "interrupted: the run ended without recording an outcome"
+
+
+def close_interrupted_runs(conn) -> list:
+    """
+    Marks the 'started' rows of earlier, killed runs as failed and returns their keys.
+
+    Only one run works at a time (db.acquire_run_lock), so every 'started' row a run finds
+    when it starts belongs to a process that died before it could record its outcome: a
+    container restart, an out-of-memory kill or a lost host. Nothing else closes them, and
+    left behind they make a folder look like it is being ingested right now.
+    """
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            UPDATE ingestion_log
+            SET status = 'failed', completed_at = now(), error_message = %s
+            WHERE status = 'started'
+            RETURNING folder_name
+            """,
+            (INTERRUPTED_MESSAGE,),
+        )
+        keys = [row[0] for row in cur.fetchall()]
+    conn.commit()
+    return keys

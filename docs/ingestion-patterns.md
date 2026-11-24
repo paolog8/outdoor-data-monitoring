@@ -41,7 +41,11 @@ Each data-type module is fully self-contained: it owns its parser, its DB writer
   add a parser for it or add its name to `IGNORED_FILE_RE`.
 - **The ingestion log decides what is read again.** Every attempt writes a `started` row to
   `ingestion_log` and ends it as `completed` or `failed` (`ingestion_log.py`); only `completed`
-  folders and files are skipped by later runs. A `DRY_RUN=true` run writes no `ingestion_log`
+  folders and files are skipped by later runs. A run that starts also closes the `started` rows
+  of runs that were killed before they could record an outcome
+  (`close_interrupted_runs()` marks them `failed` with `interrupted: the run ended without
+  recording an outcome`); only the holder of the run lock writes `started` rows, so a leftover
+  is never a run in progress. A `DRY_RUN=true` run writes no `ingestion_log`
   row at all: it parses the files and logs what it would insert, and the folder or file stays
   pending, so the real run after it reads everything. It does still upsert sensors it meets for
   the first time, so "dry" means "no measurements and no log progress". Each file ends with
