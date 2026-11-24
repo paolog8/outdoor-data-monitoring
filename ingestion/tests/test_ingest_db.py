@@ -4,7 +4,9 @@ Run only against a local/CI database, never production:
 
     INGEST_TEST_DB=1 PGHOST=localhost PGPORT=5440 PGDATABASE=outdoor_dev PGUSER=dev PGPASSWORD=dev pytest -m db
 
-The tests write rows dated 1999 and delete them afterwards.
+The tests write rows dated 1999 and delete them afterwards. Spectral sensors are
+registered under TEST- prefixed models (serial_number = model) and removed again, so a
+test run never leaves a head behind that a real spectral file would fail on.
 """
 import datetime
 import logging
@@ -19,6 +21,9 @@ UTC = datetime.timezone.utc
 SLOT = "PC01_board01_channel01"
 TEMP_SERIAL = "00000000000000A0"
 OLD_SERIALS = ("TESTOLD0000000A1", "TESTOLD0000000A2")
+FIXTURES = Path(__file__).parent / "fixtures"
+# Prefix that marks every sensor head a test registered, so _cleanup can remove it again.
+TEST_SENSOR_PREFIX = "TEST-"
 
 
 def utc(*args):
@@ -44,6 +49,21 @@ def _cleanup(connection):
         cur.execute("DELETE FROM mpp_measurement WHERE timestamp < '2000-01-01'")
         cur.execute("DELETE FROM temperature_measurement WHERE timestamp < '2000-01-01'")
         cur.execute("DELETE FROM irradiance_measurement WHERE timestamp < '2000-01-01'")
+        # Spectral tests write 2018-dated rows and register heads with a cut-down axis.
+        # Left behind, those rows would sit on the timestamps of the real files and the
+        # heads would make the real files fail the wavelength-axis check.
+        cur.execute(
+            "SELECT id FROM spectral_sensor WHERE serial_number LIKE %s",
+            (TEST_SENSOR_PREFIX + "%",),
+        )
+        sensor_ids = [row[0] for row in cur.fetchall()]
+        if sensor_ids:
+            cur.execute(
+                "DELETE FROM spectral_measurement WHERE spectral_sensor_id = ANY(%s)",
+                (sensor_ids,),
+            )
+            cur.execute("DELETE FROM spectral_sensor WHERE id = ANY(%s)", (sensor_ids,))
+            cur.execute("DELETE FROM sensor WHERE id = ANY(%s)", (sensor_ids,))
         cur.execute("DELETE FROM ingestion_log WHERE folder_name LIKE 'data_1999%'"
                     " OR folder_name LIKE 'all_1999%'"
                     " OR folder_name LIKE 'spectral:test/%'")
@@ -62,7 +82,7 @@ def _slot_map(conn):
     return build_slot_map(conn, ensure_registry(conn))
 
 
-def _scalar(conn, sql, params=()):
+def _scalar(conn, sql, params=None):
     with conn.cursor() as cur:
         cur.execute(sql, params)
         return cur.fetchone()[0]
@@ -233,3 +253,109 @@ def test_early_export_with_temperature_csv(conn, tmp_path):
                                 JOIN temperature_sensor t ON t.id=m.temperature_sensor_id
                                 WHERE t.serial_number=%s ORDER BY 1""", (OLD_SERIALS[0],)) == \
         [utc(1999, 1, 15, 9, 0, 0), utc(1999, 7, 9, 8, 0, 0)]
+
+
+def _spectral_fixture(tmp_path, fixture_name, models):
+    """
+    Writes a fixture copy whose Sensor-row models are all renamed to TEST- prefixed ones.
+
+    `models` must cover every model in the fixture: a test that leaves a real model name in
+    the file would register or write rows under the names the real files use.
+    """
+    text = (FIXTURES / fixture_name).read_text()
+    sensor_row = next(line for line in text.splitlines() if line.startswith("Sensor,"))
+    file_models = {cell.strip() for cell in sensor_row.split(",")[1:] if cell.strip()}
+    assert file_models == set(models), (
+        f"rename every model of {fixture_name}: file has {sorted(file_models)}, "
+        f"got {sorted(models)}"
+    )
+    assert all(new.startswith(TEST_SENSOR_PREFIX) for new in models.values())
+
+    for old in sorted(models, key=len, reverse=True):
+        text = text.replace(old, models[old])
+    path = tmp_path / "1999010100.CSV"
+    path.write_text(text)
+    return path
+
+
+def test_spectral_file_with_a_different_wavelength_axis_fails(conn, tmp_path):
+    from registry import upsert_spectral_sensor
+    from spectral import ingest_spectral_file
+
+    # Register the head with an axis that differs from the file's 300/301/1800 nm, the way
+    # a head ingested from another export generation would be registered.
+    upsert_spectral_sensor(conn, "TEST-AXIS-711", "EKO WISER 35", [300.0, 301.0])
+
+    csv_path = _spectral_fixture(
+        tmp_path,
+        "spectral_2026_no_label_row.CSV",
+        {"MS-711": "TEST-AXIS-711", "MS-712": "TEST-AXIS-712"},
+    )
+
+    ingest_spectral_file(conn, csv_path, "spectral:test/1999-axis.CSV", 1000, False)
+
+    assert _scalar(conn, """SELECT status FROM ingestion_log
+                             WHERE folder_name='spectral:test/1999-axis.CSV'""") == "failed"
+    assert _scalar(conn, """SELECT error_message FROM ingestion_log
+                             WHERE folder_name='spectral:test/1999-axis.CSV'""").startswith(
+        "wavelength axis mismatch")
+    assert _scalar(conn, """SELECT count(*) FROM spectral_measurement
+                             WHERE spectral_sensor_id IN (
+                                 SELECT id FROM spectral_sensor
+                                 WHERE serial_number LIKE 'TEST-%')""") == 0
+
+
+def test_spectral_axis_mismatch_writes_no_rows_for_the_other_heads(conn, tmp_path):
+    from registry import upsert_spectral_sensor
+    from spectral import ingest_spectral_file
+
+    # Only the last head of the file mismatches. The earlier heads are registered by the
+    # same ingest run and must not keep measurements under a file marked failed.
+    upsert_spectral_sensor(conn, "TEST-ORDER-712", "EKO WISER", [300.0, 999.0, 1800.0])
+
+    csv_path = _spectral_fixture(
+        tmp_path,
+        "spectral_2018_with_label_row.CSV",
+        {
+            "MS-711": "TEST-ORDER-711",
+            "MS-712": "TEST-ORDER-712",
+            "Merge": "TEST-ORDER-Merge",
+        },
+    )
+
+    ingest_spectral_file(conn, csv_path, "spectral:test/1998-order.CSV", 1000, False)
+
+    assert _scalar(conn, """SELECT status FROM ingestion_log
+                             WHERE folder_name='spectral:test/1998-order.CSV'""") == "failed"
+    assert _scalar(conn, """SELECT count(*) FROM spectral_measurement m
+                             JOIN spectral_sensor s ON s.id = m.spectral_sensor_id
+                             WHERE s.serial_number LIKE 'TEST-%'""") == 0
+
+
+def test_spectral_merge_column_is_stored_as_its_own_sensor(conn, tmp_path):
+    from spectral import ingest_spectral_file
+
+    csv_path = _spectral_fixture(
+        tmp_path,
+        "spectral_2018_with_label_row.CSV",
+        {"MS-711": "TEST-MS-711", "MS-712": "TEST-MS-712", "Merge": "TEST-Merge"},
+    )
+    ingest_spectral_file(conn, csv_path, "spectral:test/1998-merge.CSV", 1000, False)
+
+    assert _scalar(conn, """SELECT status FROM ingestion_log
+                             WHERE folder_name='spectral:test/1998-merge.CSV'""") == "completed"
+    assert _scalar(conn, """SELECT count(*) FROM spectral_sensor
+                             WHERE serial_number IN ('TEST-MS-711', 'TEST-MS-712', 'TEST-Merge')""") == 3
+    assert _scalar(conn, """SELECT instrument FROM spectral_sensor
+                             WHERE serial_number = 'TEST-Merge'""") == "EKO WISER"
+    assert _scalar(conn, """SELECT array_length(wavelengths_nm, 1) FROM spectral_sensor
+                             WHERE serial_number = 'TEST-Merge'""") == 3
+    # Two timestamp groups in the file, each with its own Date/Time row.
+    assert _scalar(conn, """SELECT count(*) FROM spectral_measurement m
+                             JOIN spectral_sensor s ON s.id = m.spectral_sensor_id
+                             WHERE s.serial_number = 'TEST-Merge'""") == 2
+    # Merge is stored as the file has it (22.08 at 300 nm), not derived from the two heads.
+    assert _scalar(conn, """SELECT m.irradiance_w_m2_um[1] FROM spectral_measurement m
+                             JOIN spectral_sensor s ON s.id = m.spectral_sensor_id
+                             WHERE s.serial_number = 'TEST-Merge'
+                             ORDER BY m.timestamp LIMIT 1""") == 22.08

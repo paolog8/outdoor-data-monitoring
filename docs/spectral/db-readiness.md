@@ -9,7 +9,8 @@ No live database was available while this was written (no Docker in this environ
 so the check is static: migrations `V19`, `V20`, `V35`, `V39`, `V43`, the ingestion
 code, and a check that the parameter adaptation used by `psycopg2` produces values
 PostgreSQL accepts. The last live step — applying the migrations and inserting a real
-file — still has to be done on the dev stack.
+file — still has to be done on the dev stack. (The axis check and the `Merge` head have
+since been exercised against the dev database by the two database tests named below.)
 
 ## What the schema provides
 
@@ -42,23 +43,31 @@ So the numeric content of both file layouts fits without a schema change.
    first wins, and the row then misstates the other files. Either normalise the name
    during parsing, or keep the instrument per measurement.
 2. **Wavelength axis is written once.** `upsert_spectral_sensor` backfills
-   `wavelengths_nm` only when it is still NULL. If a later file has a different axis
-   (for example after fixing the 2025+ layout), the arrays are stored against the old
-   axis without any check. Ingestion should verify the parsed axis equals the stored
-   one and fail the file if not.
+   `wavelengths_nm` only when it is still NULL. Ingestion compares the parsed axis with
+   the stored one (`verify_wavelength_axis()` in `ingestion/spectral.py`) before the
+   first measurement row is written, and fails the file with a `wavelength axis
+   mismatch` in `ingestion_log` instead of storing its arrays against the old axis. The
+   comparison uses the two decimals of `NUMERIC(7,2)`, so an axis written with more
+   decimals is still recognised on the next run instead of failing forever.
 3. **`Merge` is stored as a third sensor head.** That follows the earlier decision to
    treat `Merge` as a sensor of its own, and the schema supports it, but it only exists
-   in the 2018 files. Queries have to filter on `model`, and nothing marks the row as a
-   derived quantity.
-4. **No combined spectrum for 2025+ files.** The recipe in
-   `docs/ingestion-patterns.md` sums MS-711 and MS-712 in the overlap, which roughly
-   doubles the irradiance there; the instrument's own `Merge` column is not a sum
-   either. This is a query/documentation question rather than a schema gap, but the
-   current documented query gives wrong numbers.
-5. **Timestamps.** `TIMESTAMPTZ` is the right type, but `ingestion/spectral.py` marks
-   the file's naive times as UTC while every other parser treats naive times as
-   `Europe/Berlin` and converts. The database cannot detect this, so it only shows up
-   when spectra are compared with MPP or irradiance measurements.
+   in the 2018 files. The ingestion path registers every model in the `Sensor` row, so
+   `Merge` gets its own `spectral_sensor` row (`serial_number = 'Merge'`) and its
+   measurements are stored as the file has them, not derived from the two heads. Queries
+   have to filter on `model`. Covered by
+   `test_spectral_merge_column_is_stored_as_its_own_sensor` in
+   `ingestion/tests/test_ingest_db.py`, which registers its heads under `TEST-` names so
+   a test run does not leave a head behind that the real files would fail on.
+4. **No combined spectrum for 2025+ files.** MS-711 and MS-712 overlap between ~882 and
+   ~1117 nm, so summing them roughly doubles the irradiance there, and the instrument's
+   own `Merge` column is not a sum either. `docs/ingestion-patterns.md` therefore
+   documents the three columns as separate sensors and no longer suggests a sum; how to
+   derive a combined spectrum is an open question, not a schema gap.
+5. **Timestamps.** `TIMESTAMPTZ` is the right type and `ingestion/spectral.py` converts
+   the file's naive local times with `local_to_utc()` like every other parser (decision
+   of 2026-11-20: WISER times are `Europe/Berlin`). The database cannot detect a wrong
+   time zone, so the conversion only shows when spectra are compared with MPP or
+   irradiance measurements.
 6. **Storage size.** One measurement row carries the full 300–1800 nm axis: about
    12 kB of array data per row, roughly 2.5 GB per year for two heads at five-minute
    intervals before compression. No table in this database has a compression or
@@ -73,7 +82,6 @@ So the numeric content of both file layouts fits without a schema change.
 
 The database is ready to store spectral data: it has a place for every value in the
 files, a working idempotency key, and the registry and ingestion-log integration that
-the other sensor types use. What is missing is on the ingestion side — the 2025+ layout
-is rejected by the parser, the axis is not checked on later files, and the instrument
-name and time zone assumptions need to be settled. No migration is required for the
-data itself.
+the other sensor types use. What is missing is on the ingestion side — the instrument
+name assumption needs to be settled (the 2025+ layout, the axis check and the time-zone
+conversion are done). No migration is required for the data itself.

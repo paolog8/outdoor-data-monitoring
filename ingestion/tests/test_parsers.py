@@ -5,19 +5,33 @@ They must be stored as the matching UTC instant.
 """
 import datetime
 import logging
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
 
 import math
 
-from constants import FOLDER_RE, FOLDER_RE_OLD, IRRADIANCE_FILE_RE, MBOX_FILE_RE, MBOX_RAW_SCALE, TEMP_FILE_OLD_RE
+from constants import (
+    FOLDER_RE,
+    FOLDER_RE_OLD,
+    IRRADIANCE_FILE_RE,
+    LOCAL_TZ,
+    MBOX_FILE_RE,
+    MBOX_RAW_SCALE,
+    TEMP_FILE_OLD_RE,
+)
 from ingest import unmatched_files
 from irradiance import parse_irradiance_file
 from mpp import parse_file as parse_mpp_file
-from spectral import SpectralFileStructureError, parse_spectral_file
+from spectral import (
+    SpectralFileStructureError,
+    axis_matches,
+    describe_axis,
+    parse_spectral_file,
+)
 from temperature import parse_temperature_csv, parse_temperature_file
-from timeutil import local_to_utc
+from timeutil import local_to_utc, utc_to_local
 
 FIXTURES = Path(__file__).parent / "fixtures"
 UTC = datetime.timezone.utc
@@ -35,6 +49,14 @@ def test_local_to_utc_winter_is_one_hour_behind():
 
 def test_local_to_utc_summer_is_two_hours_behind():
     assert local_to_utc(datetime.datetime(2025, 7, 10, 11, 51, 48)) == utc(2025, 7, 10, 9, 51, 48)
+
+
+def test_utc_to_local_is_the_inverse_of_local_to_utc():
+    assert utc_to_local(utc(2025, 11, 14, 15, 45, 59)) == \
+        datetime.datetime(2025, 11, 14, 16, 45, 59, tzinfo=LOCAL_TZ)
+    assert utc_to_local(utc(2025, 7, 10, 9, 51, 48)).hour == 11
+    naive = datetime.datetime(2025, 7, 10, 11, 51, 48)
+    assert utc_to_local(naive) is naive
 
 
 def test_local_to_utc_result_is_utc_aware():
@@ -146,8 +168,8 @@ def test_old_temperature_csv_skips_empty_and_invalid_cells(tmp_path):
 # Two layouts are in the exports: 2025+ files have 7 header rows and start the data
 # at row 7, older files have a 'Wavelength(nm)' label row in row 7. Both must parse to
 # the same wavelength axis; the label row must not be mistaken for data or vice versa.
-# The timestamps are compared as wall-clock values on purpose: which time zone the
-# WISER writes is still open.
+# The WISER writes naive local time, so the timestamps must come out as UTC like every
+# other export (winter +1, summer +2).
 
 def test_spectral_2025_layout_starts_at_300_nm():
     data = parse_spectral_file(FIXTURES / "spectral_2026_no_label_row.CSV")
@@ -156,13 +178,13 @@ def test_spectral_2025_layout_starts_at_300_nm():
     assert data["MS-711"]["instrument"] == "EKO WISER 35"
 
     ts, irr, exp_ms, temp_c, power_v = data["MS-711"]["measurements"][0]
-    assert ts.replace(tzinfo=None) == datetime.datetime(2026, 2, 1, 12, 0)
+    assert ts == utc(2026, 2, 1, 11, 0)     # 12:00 local time in winter
     assert irr[:2] == [0.37, 0.47]          # the 300 nm row must not be skipped
     assert math.isnan(irr[2])
     assert (exp_ms, temp_c, power_v) == (500, 23.9, 5.9)
 
     ts, irr, *_ = data["MS-711"]["measurements"][1]
-    assert ts.replace(tzinfo=None) == datetime.datetime(2026, 2, 1, 12, 5)
+    assert ts == utc(2026, 2, 1, 11, 5)
     assert irr[:2] == [0.38, 0.42]
 
 
@@ -179,12 +201,56 @@ def test_spectral_2018_layout_with_label_row():
     assert set(data) == {"MS-711", "MS-712", "Merge"}
     assert data["MS-711"]["wavelengths"] == [300.0, 301.0, 1800.0]
     assert data["MS-711"]["instrument"] == "EKO WISER"
+    assert data["MS-711"]["measurements"][0][0] == utc(2018, 8, 7, 10, 20, 27)  # summer +2
+    # The file repeats Date/Time for every column group; both times must survive, or the
+    # second group collides with the first on the (sensor, timestamp) key and is dropped.
+    assert [m[0] for m in data["MS-711"]["measurements"]] == [
+        utc(2018, 8, 7, 10, 20, 27), utc(2018, 8, 7, 10, 25, 0)]
     assert data["MS-711"]["measurements"][0][1][:2] == [22.08, 25.37]
     irr_712 = data["MS-712"]["measurements"][0][1]
     assert math.isnan(irr_712[0]) and math.isnan(irr_712[1])
     assert irr_712[2] == 0.91
     # Merge is its own sensor with values across the whole axis.
     assert data["Merge"]["measurements"][0][1] == [22.08, 25.37, 0.91]
+
+
+def test_spectral_axis_matches_handles_numeric_arrays():
+    # psycopg2 returns wavelengths_nm (NUMERIC[]) as Decimal, the parser produces floats.
+    assert axis_matches([Decimal("300.00"), Decimal("301.00")], [300.0, 301.0])
+    assert not axis_matches([Decimal("300.00"), Decimal("301.00")], [300.0, 302.0])
+    assert not axis_matches([Decimal("300.00")], [300.0, 301.0])
+    assert not axis_matches(None, [300.0])
+    assert not axis_matches([], [300.0])
+
+
+def test_spectral_axis_matches_at_the_stored_numeric_precision():
+    # wavelengths_nm is NUMERIC(7,2), so a finer axis is stored rounded and must still
+    # compare equal to the same file on the next run.
+    assert axis_matches([Decimal("300.00"), Decimal("300.25")], [300.0, 300.2549])
+    assert axis_matches([Decimal("300.00"), Decimal("300.25")], [300.0, 300.2451])
+    assert not axis_matches([Decimal("300.00"), Decimal("300.25")], [300.0, 300.26])
+
+
+def test_describe_axis_keeps_messages_short():
+    assert describe_axis([Decimal("300.00"), Decimal("301.00"), Decimal("1800.00")]) == (
+        "300-1800 nm, 3 points"
+    )
+    assert describe_axis([]) == "no wavelengths"
+
+
+def test_spectral_file_summary_reports_the_local_and_the_utc_clock(capsys):
+    import importlib.util
+
+    script = Path(__file__).resolve().parents[2] / "scripts" / "spectral_file_summary.py"
+    spec = importlib.util.spec_from_file_location("spectral_file_summary", script)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    assert module.main([str(FIXTURES / "spectral_2018_with_label_row.CSV")]) == 0
+    out = capsys.readouterr().out
+    # 12:20:27 in the file header is 10:20:27 UTC: both clocks must be labelled.
+    assert "2018-08-07 12:20:27 .. 2018-08-07 12:25:00 local (Europe/Berlin)" in out
+    assert "2018-08-07 10:20:27 .. 2018-08-07 10:25:00 UTC" in out
 
 
 def test_spectral_wrong_label_row_is_rejected(tmp_path):
