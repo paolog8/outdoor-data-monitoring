@@ -139,6 +139,7 @@ If data age keeps growing while local ingestion succeeds, SymmetricDS is stalled
 ## Docs
 
 - `docs/ingestion-patterns.md` — ingestion pipeline patterns, file formats
+- `docs/ingestion-bugs.md` — the data_20260803 and data_20260813 failures, causes and checks
 - `docs/production-data-layout.md` — folder layout and read-only mount on the outdoor PC
 - `docs/sensor-data-model.md` — sensor supertype/subtype design
 - `docs/solar-cell-data-model.md` — cell registry, grouping model, example queries
