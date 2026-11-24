@@ -233,3 +233,24 @@ def test_early_export_with_temperature_csv(conn, tmp_path):
                                 JOIN temperature_sensor t ON t.id=m.temperature_sensor_id
                                 WHERE t.serial_number=%s ORDER BY 1""", (OLD_SERIALS[0],)) == \
         [utc(1999, 1, 15, 9, 0, 0), utc(1999, 7, 9, 8, 0, 0)]
+
+
+def test_spectral_file_with_a_different_wavelength_axis_fails(conn, tmp_path):
+    from registry import upsert_spectral_sensor
+    from spectral import ingest_spectral_file
+
+    # Register the head with an axis that differs from the file's 300/301/1800 nm, the way
+    # a head ingested from another export generation would be registered.
+    upsert_spectral_sensor(conn, "TEST-AXIS-711", "EKO WISER 35", [300.0, 301.0])
+
+    source = (Path(__file__).parent / "fixtures" / "spectral_2026_no_label_row.CSV").read_text()
+    csv_path = tmp_path / "1999010100.CSV"
+    csv_path.write_text(source.replace("MS-711", "TEST-AXIS-711"))
+
+    ingest_spectral_file(conn, csv_path, "spectral:test/1999-axis.CSV", 1000, False)
+
+    assert _scalar(conn, """SELECT status FROM ingestion_log
+                             WHERE folder_name='spectral:test/1999-axis.CSV'""") == "failed"
+    assert _scalar(conn, """SELECT count(*) FROM spectral_measurement m
+                             JOIN spectral_sensor s ON s.id = m.spectral_sensor_id
+                             WHERE s.serial_number = 'TEST-AXIS-711'""") == 0

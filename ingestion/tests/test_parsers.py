@@ -5,6 +5,7 @@ They must be stored as the matching UTC instant.
 """
 import datetime
 import logging
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -15,7 +16,12 @@ from constants import FOLDER_RE, FOLDER_RE_OLD, IRRADIANCE_FILE_RE, MBOX_FILE_RE
 from ingest import unmatched_files
 from irradiance import parse_irradiance_file
 from mpp import parse_file as parse_mpp_file
-from spectral import SpectralFileStructureError, parse_spectral_file
+from spectral import (
+    SpectralFileStructureError,
+    axis_matches,
+    describe_axis,
+    parse_spectral_file,
+)
 from temperature import parse_temperature_csv, parse_temperature_file
 from timeutil import local_to_utc
 
@@ -185,6 +191,22 @@ def test_spectral_2018_layout_with_label_row():
     assert irr_712[2] == 0.91
     # Merge is its own sensor with values across the whole axis.
     assert data["Merge"]["measurements"][0][1] == [22.08, 25.37, 0.91]
+
+
+def test_spectral_axis_matches_handles_numeric_arrays():
+    # psycopg2 returns wavelengths_nm (NUMERIC[]) as Decimal, the parser produces floats.
+    assert axis_matches([Decimal("300.00"), Decimal("301.00")], [300.0, 301.0])
+    assert not axis_matches([Decimal("300.00"), Decimal("301.00")], [300.0, 302.0])
+    assert not axis_matches([Decimal("300.00")], [300.0, 301.0])
+    assert not axis_matches(None, [300.0])
+    assert not axis_matches([], [300.0])
+
+
+def test_describe_axis_keeps_messages_short():
+    assert describe_axis([Decimal("300.00"), Decimal("301.00"), Decimal("1800.00")]) == (
+        "300-1800 nm, 3 points"
+    )
+    assert describe_axis([]) == "no wavelengths"
 
 
 def test_spectral_wrong_label_row_is_rejected(tmp_path):

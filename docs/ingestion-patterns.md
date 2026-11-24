@@ -291,7 +291,9 @@ spectral_measurement: irradiance_w_m2_um = [0.37, 0.47, ..., 6.92]    (one array
 ```
 
 Sensor identity is determined by model name (serial_number = model name), so there is one
-`spectral_sensor` row per sensor head.
+`spectral_sensor` row per sensor head. The axis is written on first ingestion; every later
+file is checked against it, and a file whose axis differs (other range or resolution) fails
+with a `wavelength axis mismatch` in `ingestion_log` instead of storing misaligned arrays.
 
 ```sql
 INSERT INTO spectral_measurement

@@ -42,10 +42,10 @@ So the numeric content of both file layouts fits without a schema change.
    first wins, and the row then misstates the other files. Either normalise the name
    during parsing, or keep the instrument per measurement.
 2. **Wavelength axis is written once.** `upsert_spectral_sensor` backfills
-   `wavelengths_nm` only when it is still NULL. If a later file has a different axis
-   (for example after fixing the 2025+ layout), the arrays are stored against the old
-   axis without any check. Ingestion should verify the parsed axis equals the stored
-   one and fail the file if not.
+   `wavelengths_nm` only when it is still NULL. Ingestion now compares the parsed axis
+   with the stored one (`verify_wavelength_axis()` in `ingestion/spectral.py`) and fails
+   the file with a `wavelength axis mismatch` in `ingestion_log` instead of storing its
+   arrays against the old axis.
 3. **`Merge` is stored as a third sensor head.** That follows the earlier decision to
    treat `Merge` as a sensor of its own, and the schema supports it, but it only exists
    in the 2018 files. Queries have to filter on `model`, and nothing marks the row as a
@@ -73,7 +73,6 @@ So the numeric content of both file layouts fits without a schema change.
 
 The database is ready to store spectral data: it has a place for every value in the
 files, a working idempotency key, and the registry and ingestion-log integration that
-the other sensor types use. What is missing is on the ingestion side — the 2025+ layout
-is rejected by the parser, the axis is not checked on later files, and the instrument
-name and time zone assumptions need to be settled. No migration is required for the
-data itself.
+the other sensor types use. What is missing is on the ingestion side — the instrument
+name and time-zone assumptions need to be settled (the 2025+ layout and the axis check
+are done). No migration is required for the data itself.

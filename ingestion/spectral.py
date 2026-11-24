@@ -25,6 +25,47 @@ class SpectralFileStructureError(ValueError):
     """Raised when a spectral CSV does not match the expected EKO WISER 35 layout."""
 
 
+class SpectralAxisMismatchError(ValueError):
+    """Raised when a file's wavelength axis differs from the axis stored for its sensor."""
+
+
+def describe_axis(wavelengths: list) -> str:
+    """Short human-readable description of a wavelength axis, for log messages."""
+    if not wavelengths:
+        return "no wavelengths"
+    values = [float(w) for w in wavelengths]
+    return f"{values[0]:g}-{values[-1]:g} nm, {len(values)} points"
+
+
+def axis_matches(stored: list, parsed: list) -> bool:
+    """True when two wavelength axes have the same length and every point is equal."""
+    if stored is None or len(stored) != len(parsed):
+        return False
+    return all(float(a) == float(b) for a, b in zip(stored, parsed))
+
+
+def verify_wavelength_axis(conn, sensor_id: int, model: str, wavelengths: list) -> None:
+    """
+    Compares the parsed wavelength axis with the one stored for the sensor head.
+
+    The axis is a property of the head and is written only on first ingestion, so a file
+    with a different axis (other range, other resolution) must not be stored against the
+    old one: its irradiance array would silently be misaligned. Raises
+    SpectralAxisMismatchError in that case.
+    """
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT wavelengths_nm FROM spectral_sensor WHERE id = %s", (sensor_id,)
+        )
+        row = cur.fetchone()
+    stored = row[0] if row else None
+    if stored is not None and not axis_matches(stored, wavelengths):
+        raise SpectralAxisMismatchError(
+            f"{model}: stored axis {describe_axis(stored)} differs from the file's "
+            f"{describe_axis(wavelengths)}"
+        )
+
+
 def _strip_trailing_empty_column(reader: list) -> list:
     """
     EKO WISER 35 exports terminate every row with a trailing comma, producing
@@ -307,6 +348,7 @@ def ingest_spectral_file(
             sensor_id = upsert_spectral_sensor(
                 conn, model, info["instrument"], info["wavelengths"]
             )
+            verify_wavelength_axis(conn, sensor_id, model, info["wavelengths"])
             with conn.cursor() as cur:
                 n = ingest_spectral_measurements(
                     cur, sensor_id, info["measurements"], batch_size, dry_run
@@ -334,6 +376,16 @@ def ingest_spectral_file(
         error_msg = f"structure mismatch: {exc}"
         logger.error(
             "Spectral file %s does not match expected layout — skipping: %s",
+            csv_path.name,
+            exc,
+        )
+        finish_ingestion_log(conn, log_id, "failed", error_message=error_msg)
+
+    except SpectralAxisMismatchError as exc:
+        conn.rollback()
+        error_msg = f"wavelength axis mismatch: {exc}"
+        logger.error(
+            "Spectral file %s does not match the stored wavelength axis — skipping: %s",
             csv_path.name,
             exc,
         )
