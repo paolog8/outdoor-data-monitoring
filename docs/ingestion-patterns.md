@@ -44,7 +44,10 @@ Each data-type module is fully self-contained: it owns its parser, its DB writer
   folders and files are skipped by later runs. A `DRY_RUN=true` run writes no `ingestion_log`
   row at all: it parses the files and logs what it would insert, and the folder or file stays
   pending, so the real run after it reads everything. It does still upsert sensors it meets for
-  the first time, so "dry" means "no measurements and no log progress".
+  the first time, so "dry" means "no measurements and no log progress". Each file ends with
+  `[DRY RUN] Parsed <n> <type> rows from <folder>/<file>, nothing written`; the real run logs
+  `Committed <m> new <type> rows ... (parsed <n>)`, and `<m>` is 0 when the rows were already
+  there.
 - **Only one run at a time.** `main()` takes the database advisory lock
   (`db.acquire_run_lock()`, session-wide, key `INGESTION_LOCK_KEY`) and returns immediately
   with a warning if another run holds it; the lock is gone as soon as the connection closes,
@@ -169,6 +172,11 @@ Check `ingestion_log` for `status='completed'` entries and `rows_inserted > 0`.
 ---
 
 ## MPP Measurement
+
+Not every slot is wired in every export: `ingest_mpp_folder()` reports the files it did not
+find once per folder, as a count on the warning level (`24 of 240 MPP files missing in ...`)
+followed by their names on one info line. One warning per file would bury the rest of the log
+(the old exports have 205 missing board/channel files each, a current daily export 24).
 
 The `mpp_measurement` hypertable references `mpp_tracking_slot` by integer id. Since device data arrives identified by `(mpp_tracker_id, slot_code)` rather than an id, use the following single-statement pattern to resolve the slot and insert the measurement in one DB round trip — no application-side id lookup needed.
 

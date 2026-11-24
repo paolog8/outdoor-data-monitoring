@@ -79,6 +79,7 @@ def ingest_mpp_folder(
     One transaction per file; failed files roll back cleanly.
     """
     total_inserted = 0
+    missing = []
 
     for board in BOARDS:
         for channel in CHANNELS:
@@ -88,9 +89,10 @@ def ingest_mpp_folder(
                 logger.warning("No slot found for %s — skipping", slot_code)
                 continue
 
-            file_path = folder_path / f"output_board{board}_channel{channel}.txt"
+            file_name = f"output_board{board}_channel{channel}.txt"
+            file_path = folder_path / file_name
             if not file_path.exists():
-                logger.warning("Missing file: %s", file_path)
+                missing.append(file_name)
                 continue
 
             rows = parse_file(file_path)
@@ -103,16 +105,36 @@ def ingest_mpp_folder(
                     n = ingest_file(cur, slot_id, rows, batch_size, dry_run)
                 conn.commit()
                 total_inserted += n
-                logger.info(
-                    "Committed %d new MPP rows from %s/%s (parsed %d)",
-                    n,
-                    folder_path.parent.name,
-                    file_path.name,
-                    len(rows),
-                )
+                if dry_run:
+                    logger.info(
+                        "[DRY RUN] Parsed %d MPP rows from %s/%s, nothing written",
+                        len(rows),
+                        folder_path.parent.name,
+                        file_path.name,
+                    )
+                else:
+                    logger.info(
+                        "Committed %d new MPP rows from %s/%s (parsed %d)",
+                        n,
+                        folder_path.parent.name,
+                        file_path.name,
+                        len(rows),
+                    )
             except Exception:
                 conn.rollback()
                 logger.exception("Failed to ingest %s — rolled back", file_path.name)
                 raise
+
+    # Not every slot is wired in every export. One warning per missing file would bury the
+    # rest of the log (205 of them in an early all_* folder), so the count comes first and
+    # the file names follow on one line.
+    if missing:
+        logger.warning(
+            "%d of %d MPP files missing in %s",
+            len(missing),
+            len(BOARDS) * len(CHANNELS),
+            folder_path,
+        )
+        logger.info("Missing MPP files in %s: %s", folder_path, ", ".join(missing))
 
     return total_inserted

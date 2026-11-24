@@ -404,13 +404,21 @@ def ingest_spectral_file(
                 )
             conn.commit()
             total_inserted += n
-            logger.info(
-                "Committed %d new spectral rows from %s (model=%s, parsed=%d)",
-                n,
-                csv_path.name,
-                model,
-                len(info["measurements"]),
-            )
+            if dry_run:
+                logger.info(
+                    "[DRY RUN] Parsed %d spectral rows from %s (model=%s), nothing written",
+                    len(info["measurements"]),
+                    csv_path.name,
+                    model,
+                )
+            else:
+                logger.info(
+                    "Committed %d new spectral rows from %s (model=%s, parsed=%d)",
+                    n,
+                    csv_path.name,
+                    model,
+                    len(info["measurements"]),
+                )
 
         finish_ingestion_log(conn, log_id, "completed", rows_inserted=total_inserted)
         if dry_run:

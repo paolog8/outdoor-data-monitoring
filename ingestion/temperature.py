@@ -132,13 +132,21 @@ def ingest_temperature_folder(
                 )
             conn.commit()
             total_inserted += n
-            logger.info(
-                "Committed %d new temperature rows from %s/%s (parsed %d)",
-                n,
-                folder_path.parent.name,
-                file_path.name,
-                len(rows),
-            )
+            if dry_run:
+                logger.info(
+                    "[DRY RUN] Parsed %d temperature rows from %s/%s, nothing written",
+                    len(rows),
+                    folder_path.parent.name,
+                    file_path.name,
+                )
+            else:
+                logger.info(
+                    "Committed %d new temperature rows from %s/%s (parsed %d)",
+                    n,
+                    folder_path.parent.name,
+                    file_path.name,
+                    len(rows),
+                )
         except Exception:
             conn.rollback()
             logger.exception("Failed to ingest %s — rolled back", file_path.name)
@@ -169,10 +177,16 @@ def ingest_temperature_csv_folder(
                     )
                 conn.commit()
                 total_inserted += n
-                logger.info(
-                    "Committed %d new temperature rows from %s/%s sensor %s (parsed %d)",
-                    n, folder_path.name, file_path.name, serial, len(rows),
-                )
+                if dry_run:
+                    logger.info(
+                        "[DRY RUN] Parsed %d temperature rows from %s/%s sensor %s, nothing written",
+                        len(rows), folder_path.name, file_path.name, serial,
+                    )
+                else:
+                    logger.info(
+                        "Committed %d new temperature rows from %s/%s sensor %s (parsed %d)",
+                        n, folder_path.name, file_path.name, serial, len(rows),
+                    )
             except Exception:
                 conn.rollback()
                 logger.exception("Failed to ingest %s — rolled back", file_path.name)
