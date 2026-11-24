@@ -1,7 +1,8 @@
 """Tests of what the folder ingestion logs (no database).
 
-The stand-in connection here is only for dry runs, where no statement is sent: it gives the
-modules a cursor to open and records nothing. Real runs are covered by test_ingest_db.py.
+The stand-in connection here is only for dry runs: it answers reads (the spectral axis check
+asks for the stored wavelength axis) with "nothing stored" and records no writes. Real runs
+are covered by test_ingest_db.py.
 """
 import logging
 
@@ -16,9 +17,15 @@ class _NullCursor:
     def __exit__(self, *exc_info):
         return False
 
+    def execute(self, *args, **kwargs):
+        pass
+
+    def fetchone(self):
+        return None
+
 
 class _NullConnection:
-    """Dry-run stand-in for a psycopg2 connection: no statements, no commits."""
+    """Dry-run stand-in for a psycopg2 connection: reads return nothing, no commits."""
 
     def cursor(self):
         return _NullCursor()
