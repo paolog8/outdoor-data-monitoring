@@ -108,6 +108,7 @@ scripts/dev.sh ingest       # run ingestion over ./dev-data
 scripts/dev.sh psql         # open psql in the dev database
 pip install -r requirements-dev.txt && pytest       # parser tests; database tests need INGEST_TEST_DB=1
 scripts/compare_with_production.py data_20240222    # compare dev results with production (read-only)
+scripts/spectral_file_summary.py data/spectral_data # instrument name, heads and grid of the spectral files
 ```
 
 The dev stack (`docker-compose.dev.yml`) uses the production images, applies only the

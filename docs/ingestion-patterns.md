@@ -261,6 +261,10 @@ MS-711 (short wavelengths, ~300–1117 nm) and MS-712 (long wavelengths, ~882–
 Older exports (e.g. 2018) add a third, instrument-merged column per timestamp named
 `Merge`. The three are separate sensors of equal standing, each stored in its own
 `spectral_sensor` row; no combined spectrum is derived (see "No combined spectrum").
+To compare export generations, `scripts/spectral_file_summary.py <dir>` prints the
+instrument name (Memo), the active range of every sensor and the wavelength grid — one
+example file per instrument name, or every file with `--all`. The file header has no
+serial or head ID to show.
 
 ### File format
 
