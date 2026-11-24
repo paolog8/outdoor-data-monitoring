@@ -63,7 +63,9 @@ GROUP BY folder_name ORDER BY min(started_at);
 The parser tests were added later (`cc474d3 Convert local export timestamps to UTC, support
 early export folders, add tests and CI job`), after the fix. They cover `parse_irradiance_file()`
 with a fixture, and the daily-export database test ingests a `PT-104_channel_01.txt`, so the
-same mistake would fail now. The fixtures for the individual file types cover the same parsers.
+same mistake would fail now. `test_data_20260803_export_files_are_all_parsed` in
+`ingestion/tests/test_parsers.py` parses every file type of that export under its real file
+names; with the import removed from `irradiance.py` it fails with the production error.
 
 ### What is left
 

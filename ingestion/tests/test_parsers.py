@@ -345,3 +345,41 @@ def test_unmatched_files_keeps_the_early_temperature_csv_only_for_old_folders(tm
     assert unmatched_files(tmp_path, early=True) == []
     # in a daily export that CSV is not ingested, so it has to be reported there
     assert unmatched_files(tmp_path, early=False) == [name]
+
+
+# --- a real export -----------------------------------------------------------
+#
+# data_20260803 is the export that failed in production with `name 'csv' is not
+# defined`: the irradiance parser had lost its import, so the first PT-104 file
+# aborted the folder. The fixtures are the first rows of that export's files,
+# under their real names, and every file type of it is parsed here.
+
+DATA_20260803 = FIXTURES / "data_20260803"
+
+
+def test_data_20260803_export_files_are_all_parsed():
+    first = utc(2026, 7, 23, 16, 22, 32)        # 18:22:32 local time (CEST)
+
+    mpp = parse_mpp_file(DATA_20260803 / "output_board10_channel10.txt")
+    assert len(mpp) == 3
+    assert mpp[0] == (first, 0.001160, -0.007284, -0.159312)
+
+    temperature = parse_temperature_file(DATA_20260803 / "m7004_ID_3000000F8B22E228.txt")
+    assert len(temperature) == 3
+    assert temperature[0] == (first, 17.75)
+
+    irradiance_01 = parse_irradiance_file(DATA_20260803 / "PT-104_channel_01.txt")
+    assert len(irradiance_01) == 3
+    assert irradiance_01[0] == (first, -14880977, -346.069)
+
+    irradiance_03 = parse_irradiance_file(DATA_20260803 / "PT-104_channel_03.txt")
+    assert len(irradiance_03) == 3
+    assert irradiance_03[0] == (first, 4425206, 87.976)
+
+    sun_tracker = parse_irradiance_file(
+        DATA_20260803 / "mbox_ID_S19057654       .txt", MBOX_RAW_SCALE)
+    assert len(sun_tracker) == 3
+    assert sun_tracker[0] == (first, 8556000, 173.208)
+
+    # Every file of the export is either ingested or known and deliberately ignored.
+    assert unmatched_files(DATA_20260803, early=False) == []
