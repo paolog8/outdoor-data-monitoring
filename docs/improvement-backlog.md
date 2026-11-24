@@ -29,23 +29,27 @@ Identified 2026-06-12 during a full review of both repos. The previous backlog
   Deep-Dive/Degradation, experiment filter on Multi-Cell Comparison, Daily Energy Yield
   panel, Ingestion Runs panel (replicated `ingestion_log`), CI for dashboards/migrations.
 
+## Done in the 2026-11-24 review
+
+- **Tests for the ingestion parsers.** `ingestion/tests/test_parsers.py` parses snippets and
+  whole files of every export type (MPP, temperature, irradiance, sun tracker, spectral),
+  `test_ingestion_logging.py` covers the dry-run logging, `test_module_imports.py` catches a
+  lost module-level import with pyflakes, and `test_ingest_db.py` ingests a daily export, an
+  early export and spectral files against a database (CI runs them with TimescaleDB).
+
 ## Open items (this repo — measurement PC)
 
 1. **No backup strategy for the local Postgres.** The hub replica covers replicated
    tables, but local-only state and the window before sync are unprotected. Add a
    `pg_dump` cron container or document recovery as "re-run ingestion from `data/`
    exports".
-2. **No tests for ingestion parsers.** The file-format parsing in `mpp.py`,
-   `temperature.py`, `irradiance.py`, `spectral.py` has no test coverage; a regression
-   silently corrupts or skips data. A handful of pytest fixtures from real export
-   snippets would cover this. (CI scaffold now exists to run them.)
-3. **Dashboard has no authentication.** Anyone on the lab network can edit the
+2. **Dashboard has no authentication.** Anyone on the lab network can edit the
    registry. Acceptable on a trusted network, but worth a deliberate decision.
-4. **Spectral data not visualized anywhere.** `spectral_measurement` is ingested but
+3. **Spectral data not visualized anywhere.** `spectral_measurement` is ingested but
    unused downstream.
-5. **Corrections tab covers MPP events only** — sensor_association_event corrections
+4. **Corrections tab covers MPP events only** — sensor_association_event corrections
    would follow the same latest-per-(sensor,cell) pattern.
-6. **Per-cell irradiance for PCE** (cross-repo, the big one). PCE currently uses the
+5. **Per-cell irradiance for PCE** (cross-repo, the big one). PCE currently uses the
    global irradiance sensor. **Partially done:** V32 adds
    `mpp_measurements_with_sensors_for_cell`, which attaches per-cell
    temperature/irradiance (via `sensor_association_event`) to MPP readings. Still
