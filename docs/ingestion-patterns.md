@@ -170,6 +170,11 @@ Check `ingestion_log` for `status='completed'` entries and `rows_inserted > 0`.
 
 ## MPP Measurement
 
+Not every slot is wired in every export: `ingest_mpp_folder()` reports the files it did not
+find once per folder, as a count on the warning level (`24 of 240 MPP files missing in ...`)
+followed by their names on one info line. One warning per file would bury the rest of the log
+(the old exports have 205 missing board/channel files each, a current daily export 24).
+
 The `mpp_measurement` hypertable references `mpp_tracking_slot` by integer id. Since device data arrives identified by `(mpp_tracker_id, slot_code)` rather than an id, use the following single-statement pattern to resolve the slot and insert the measurement in one DB round trip — no application-side id lookup needed.
 
 ```sql
