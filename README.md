@@ -106,7 +106,7 @@ scripts/dev.sh up           # local stack: own database (localhost:5440), migrat
 scripts/dev.sh seed data_20240222 data_20251126   # choose exports to ingest into the dev database
 scripts/dev.sh ingest       # run ingestion over ./dev-data
 scripts/dev.sh psql         # open psql in the dev database
-pip install -r requirements-dev.txt && pytest       # parser tests; database tests need INGEST_TEST_DB=1
+pip install -r requirements-dev.txt && pytest       # parser tests, module import check, database tests with INGEST_TEST_DB=1
 scripts/compare_with_production.py data_20240222    # compare dev results with production (read-only)
 scripts/spectral_file_summary.py data/spectral_data # instrument name, heads and grid of the spectral files
 ```
