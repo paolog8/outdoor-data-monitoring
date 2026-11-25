@@ -58,6 +58,10 @@ WHERE status = 'failed' AND error_message = 'name ''csv'' is not defined'
 GROUP BY folder_name ORDER BY min(started_at);
 ```
 
+On the pc (2026-11-25) that returns two folders only — `data_20260803` with 229 failed rows and
+`data_20260813` with 5 — so no export older than the August ones was affected, and the hourly
+retry kept the folders pending the whole time.
+
 ### Why the tests did not catch it
 
 The parser tests were added later (`cc474d3 Convert local export timestamps to UTC, support
@@ -67,20 +71,24 @@ same mistake would fail now. `test_data_20260803_export_files_are_all_parsed` in
 `ingestion/tests/test_parsers.py` parses every file type of that export under its real file
 names; with the import removed from `irradiance.py` it fails with the production error.
 
-### What is left
+### Confirmed on the production pc (2026-11-25)
 
-The fix is on `main`; what remains is that the image on the outdoor pc really contains it and
-that the folders that are still `failed` have been read again (they stay pending, so the next
-run picks them up automatically). Both belong to the live task on the production pc:
+The image running there (built 2026-08-13, rebuilt 2026-11-20 08:10Z) contains the fix: `docker
+compose exec ingestion grep -n '^import csv' /app/irradiance.py` prints `1:import csv`. Both
+August folders were read again on 2026-11-20 and completed — `data_20260803` with 21,635 rows
+and `data_20260813` with 20,218 rows — together with every later folder
+(`data_20260825` … `data_20261116`). The hourly log only reports `No pending folders found`, and
+the last `failed` row with this error is from 2026-08-13. Nothing was left to rebuild.
+
+The commands that answered it (from the deployment folder), kept for the next time:
 
 ```bash
-# on the outdoor pc, from the deployment folder
-docker compose build ingestion && docker compose up -d ingestion
 docker compose exec ingestion grep -n '^import csv' /app/irradiance.py   # must print a line
-docker compose run --rm ingestion python3 /app/ingest.py                  # DRY_RUN=true to preview
+docker compose build ingestion && docker compose up -d ingestion         # only if it does not
+docker compose run --rm ingestion python3 /app/ingest.py                 # DRY_RUN=true to preview
 ```
 
-Then check the folder's new rows:
+Then check the folder's rows:
 
 ```sql
 SELECT * FROM ingestion_log WHERE folder_name = 'data_20260803' ORDER BY started_at;
@@ -119,8 +127,8 @@ outcome", not "the folder is being ingested now".
   16:35 had the folders from the months of failures to work through (they stay pending), and a
   long run is more likely to be interrupted.
 
-These are inferences from the code and the file times; they are not confirmed, because the
-production database and container history are not reachable from here.
+These were inferences from the code and the file times until 2026-11-25, when the production
+database confirmed them (see "Outcome" below).
 
 ### What to look at next (production pc)
 
@@ -181,6 +189,22 @@ production database and container history are not reachable from here.
 
    A row in this list whose folder is not in the database at all is lost data, not just a
    cosmetic log entry.
+
+### Outcome (2026-11-25)
+
+The folder has eight `ingestion_log` rows. Five are `failed` with `name 'csv' is not defined`
+(2026-08-13 14:37Z, 15:37Z, 16:12Z, 16:28Z, 16:37Z), two are `started` and never closed
+(16:08Z and 16:25Z), and the last one is `completed` on 2026-11-20 09:13Z with 20,218 rows.
+Query 5 finds no folder in that state, so the row is a leftover of a killed run and not
+unfinished data.
+
+The export window holds 20,218 rows for each of `PT-104_channel_01`, `PT-104_channel_03` and
+`MBox_sun_tracker`, plus 274,573 temperature and 4,365,292 MPP rows, so the whole export is in
+the database and the irradiance rows of both channels are there.
+
+The two `started` rows still read `started`: the next run closes them as `failed` with
+`interrupted: the run ended without recording an outcome` once the release that contains
+`close_interrupted_runs()` (2026-11-24) runs on the pc. Until then they are cosmetic.
 
 ### Abandoned `started` rows are closed by the next run
 
