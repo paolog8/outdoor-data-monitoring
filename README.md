@@ -146,3 +146,4 @@ If data age keeps growing while local ingestion succeeds, SymmetricDS is stalled
 - `docs/solar-cell-data-model.md` — cell registry, grouping model, example queries
 - `docs/backup-restore.md` — backups, restore procedure, production-only database objects
 - `docs/improvement-backlog.md` — known gaps and planned improvements
+- `docs/excel-like-tables.md` — where spreadsheet-like tables would replace the CSV round trip
