@@ -716,8 +716,14 @@ def update_cell_metadata(
     cell_type_id=None,
     structure=None,
     initial_pce=None,
-    published=False,
+    published=None,
 ):
+    """Updates a cell's registry metadata.
+
+    `published=None` leaves the sharing flag as it is: the Events setup grid
+    updates the metadata of existing cells without showing that flag, and must
+    not clear it.
+    """
     with get_connection() as conn, conn.cursor() as cur:
         cur.execute(
             """
@@ -731,7 +737,7 @@ def update_cell_metadata(
                 cell_type_id = %s,
                 structure = %s,
                 initial_pce = %s,
-                published = %s
+                published = COALESCE(%s, published)
             WHERE id = %s
             """,
             (
@@ -744,7 +750,7 @@ def update_cell_metadata(
                 cell_type_id,
                 structure or None,
                 initial_pce,
-                bool(published),
+                None if published is None else bool(published),
                 cell_id,
             ),
         )
