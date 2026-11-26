@@ -16,7 +16,19 @@ solar_cell
   id_pvcomb         TEXT  — identifier assigned by the PVcomB facility
   id_alternative    TEXT  — additional identifier; pre-populated from name for existing rows
   nomad_entry_url   TEXT  — URL to the corresponding NOMAD metadata entry
+  published         BOOLEAN DEFAULT FALSE  — shareable outside the group, see below
 ```
+
+### Published flag
+
+`published` (migration `V38`) marks a cell whose data may be shared outside the group,
+for example with TruStable. It defaults to `FALSE` for every existing and new cell, and is
+edited per cell in the dashboard under **Registry → Cells → Edit existing cell**. `NULL`
+behaves like `FALSE`.
+
+The flag is the `published` criterion of the hub's privacy-scoped partner sharing: only
+cells with `published = TRUE` are visible through the partner views and functions. Do not
+set it unless sharing that cell's data is intended.
 
 Cells can optionally be associated with experiments via the `solar_cell_experiment` junction table.
 

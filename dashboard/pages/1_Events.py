@@ -833,6 +833,9 @@ def _render_setup_tab():
         try:
             for row in resolved_rows:
                 cell_id = ensure_cell(row["cell_name"])
+                # The setup grid does not show the NOMAD link, so pass the stored
+                # one: this update must not clear a field the grid cannot set.
+                stored = load_cell_by_id(cell_id)
                 update_cell_metadata(
                     cell_id,
                     row["area_cm2"],
@@ -840,7 +843,7 @@ def _render_setup_tab():
                     row["owner_id"],
                     row["group_id"],
                     row["position_in_group"],
-                    None,
+                    stored["nomad_entry_url"],
                     row["cell_type_id"],
                     row["structure"],
                     row["initial_pce"],

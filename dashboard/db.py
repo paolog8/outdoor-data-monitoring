@@ -47,7 +47,8 @@ def load_cells_full():
                 sc.position_in_group,
                 sc.id_alternative,
                 sc.id_pvcomb,
-                sc.nomad_entry_url
+                sc.nomad_entry_url,
+                sc.published
             FROM solar_cell sc
             LEFT JOIN solar_cell_type sct ON sct.id = sc.cell_type_id
             LEFT JOIN scientist mfr ON mfr.id = sc.manufacturer_id
@@ -715,7 +716,14 @@ def update_cell_metadata(
     cell_type_id=None,
     structure=None,
     initial_pce=None,
+    published=None,
 ):
+    """Updates a cell's registry metadata.
+
+    `published=None` leaves the sharing flag as it is: the Events setup grid
+    updates the metadata of existing cells without showing that flag, and must
+    not clear it.
+    """
     with get_connection() as conn, conn.cursor() as cur:
         cur.execute(
             """
@@ -728,7 +736,8 @@ def update_cell_metadata(
                 nomad_entry_url = %s,
                 cell_type_id = %s,
                 structure = %s,
-                initial_pce = %s
+                initial_pce = %s,
+                published = COALESCE(%s, published)
             WHERE id = %s
             """,
             (
@@ -741,6 +750,7 @@ def update_cell_metadata(
                 cell_type_id,
                 structure or None,
                 initial_pce,
+                None if published is None else bool(published),
                 cell_id,
             ),
         )
