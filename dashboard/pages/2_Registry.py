@@ -580,6 +580,15 @@ def _render_cells_tab():
             value=cell_data["nomad_entry_url"] or "",
             key=f"edit_nomad_url_{cell_data['id']}",
         )
+        edit_published = st.checkbox(
+            "Published",
+            value=bool(cell_data["published"]),
+            help=(
+                "Shareable outside the group, e.g. with TruStable. "
+                "Off for every new cell unless set here."
+            ),
+            key=f"edit_published_{cell_data['id']}",
+        )
 
         if st.button("Update cell", key=f"update_cell_{cell_data['id']}"):
             try:
@@ -596,6 +605,7 @@ def _render_cells_tab():
                     cell_type_options[edit_cell_type],
                     edit_structure.strip() or None,
                     initial_pce,
+                    published=edit_published,
                 )
                 experiment_id = experiment_options[edit_experiment]
                 if experiment_id is not None:
