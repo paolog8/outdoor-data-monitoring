@@ -16,12 +16,18 @@ INGESTION_DIR = REPO_ROOT / "ingestion"
 UNDEFINED_NAME_MESSAGES = (UndefinedName, UndefinedLocal, UndefinedExport)
 
 
+def _display(path: Path) -> str:
+    try:
+        return str(path.relative_to(REPO_ROOT))
+    except ValueError:
+        return str(path)
+
+
 def _undefined_names(path: Path) -> list:
     tree = ast.parse(path.read_text(), filename=str(path))
     warnings = checker.Checker(tree, filename=str(path))
     return [
-        f"{path.relative_to(REPO_ROOT)}:{message.lineno}: "
-        f"{message.message % message.message_args}"
+        f"{_display(path)}:{message.lineno}: {message.message % message.message_args}"
         for message in warnings.messages
         if isinstance(message, UNDEFINED_NAME_MESSAGES)
     ]
@@ -30,6 +36,9 @@ def _undefined_names(path: Path) -> list:
 def _undefined_names_in(*directories: Path) -> list:
     problems = []
     for directory in directories:
+        if not directory.is_dir():
+            problems.append(f"{_display(directory)}: is not a directory")
+            continue
         for path in sorted(directory.rglob("*.py")):
             problems.extend(_undefined_names(path))
     return problems
@@ -47,3 +56,18 @@ def test_scripts_and_dashboard_have_no_undefined_names():
     problems = _undefined_names_in(REPO_ROOT / "scripts", REPO_ROOT / "dashboard")
 
     assert not problems, "undefined names in scripts/ and dashboard/:\n" + "\n".join(problems)
+
+
+def test_lost_import_is_reported(tmp_path):
+    """A module that uses a name no one imports is reported, as in the August exports."""
+    module = tmp_path / "irradiance.py"
+    module.write_text("def parse_irradiance_file():\n    return csv.reader([])\n")
+
+    assert _undefined_names(module) == [f"{module}:2: undefined name 'csv'"]
+
+
+def test_missing_source_directory_is_reported(tmp_path):
+    """A renamed directory must not make the check pass silently."""
+    missing = tmp_path / "scripts"
+
+    assert _undefined_names_in(missing) == [f"{missing}: is not a directory"]
