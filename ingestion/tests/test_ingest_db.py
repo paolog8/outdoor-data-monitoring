@@ -13,6 +13,7 @@ import logging
 import os
 from pathlib import Path
 
+import psycopg2
 import pytest
 
 pytestmark = pytest.mark.db
@@ -67,6 +68,9 @@ def _cleanup(connection):
         cur.execute("DELETE FROM ingestion_log WHERE folder_name LIKE 'data_1999%'"
                     " OR folder_name LIKE 'all_1999%'"
                     " OR folder_name LIKE 'spectral:test/%'")
+        # The connection-coherence test registers cells with TEST- names; deleting the
+        # cell cascades to its connection events and releases the slot again.
+        cur.execute("DELETE FROM solar_cell WHERE name LIKE 'TEST-%'")
     connection.commit()
 
 
@@ -324,6 +328,82 @@ def test_early_export_with_temperature_csv(conn, tmp_path):
                                 JOIN temperature_sensor t ON t.id=m.temperature_sensor_id
                                 WHERE t.serial_number=%s ORDER BY 1""", (OLD_SERIALS[0],)) == \
         [utc(1999, 1, 15, 9, 0, 0), utc(1999, 7, 9, 8, 0, 0)]
+
+
+def _free_slot(conn):
+    """A registry slot without connection events, so the test does not depend on dev history."""
+    slots = _slot_map(conn)
+    with conn.cursor() as cur:
+        cur.execute("SELECT DISTINCT mpp_tracking_slot_id FROM mpp_connection_event")
+        used = {row[0] for row in cur.fetchall()}
+    free = sorted((code, slot_id) for code, slot_id in slots.items() if slot_id not in used)
+    assert free, "every tracker slot already has connection events; clean the test database"
+    return free[0]
+
+
+def _create_cell(conn, name):
+    with conn.cursor() as cur:
+        cur.execute("INSERT INTO solar_cell (name) VALUES (%s) RETURNING id", (name,))
+        return cur.fetchone()[0]
+
+
+def _connect(conn, cell_id, slot_id, timestamp):
+    """Connects a cell the way the Events setup tab does: MPP mode set, date at 00:00 UTC."""
+    with conn.cursor() as cur:
+        cur.execute(
+            """INSERT INTO mpp_connection_event
+                   (event_type, mode_id, timestamp, solar_cell_id, mpp_tracking_slot_id)
+               VALUES ('connection',
+                       (SELECT id FROM mpp_connection_mode WHERE code = 'mpp_tracking'),
+                       %s, %s, %s)""",
+            (timestamp, cell_id, slot_id),
+        )
+    conn.commit()
+
+
+@pytest.mark.parametrize(
+    "old_date, expected_neighbour",
+    [
+        (utc(1999, 7, 1), "at or before"),   # the old cell's history is later than the new cell
+        (utc(1999, 6, 1), "at or after"),    # the earlier history lands before the new connection
+    ],
+)
+def test_adding_an_old_cell_to_a_slot_with_a_new_cell_fails_the_coherence_check(
+    conn, old_date, expected_neighbour
+):
+    """Reproduction of the dashboard error: an old cell is added to a channel that has a new one.
+
+    The slot already has the new cell's connection (1999-06-15, 00:00 UTC, as the setup tab
+    dates a connection). Adding the old cell's connection then trips the V40 trigger whatever
+    that date is, although the two cells were never connected at the same time: the trigger
+    only compares the new row with its immediate neighbour on the slot, which is the new
+    cell's unresolved connection.
+
+    This test pins the current, broken behaviour on purpose. The follow-up task that fixes
+    the race condition must invert it, not preserve it.
+    """
+    _, slot_id = _free_slot(conn)
+    new_cell = _create_cell(conn, "TEST-NEW-CELL")
+    old_cell = _create_cell(conn, "TEST-OLD-CELL")
+    conn.commit()
+
+    _connect(conn, new_cell, slot_id, utc(1999, 6, 15))
+
+    with pytest.raises(psycopg2.errors.CheckViolation) as excinfo:
+        _connect(conn, old_cell, slot_id, old_date)
+    conn.rollback()
+
+    message = str(excinfo.value)
+    assert f"slot {slot_id} already has a connection event {expected_neighbour}" in message
+    # Only the new cell's connection is on the slot; the old one was rolled back.
+    assert _scalar(
+        conn, "SELECT count(*) FROM mpp_connection_event WHERE mpp_tracking_slot_id = %s",
+        (slot_id,),
+    ) == 1
+    assert _scalar(
+        conn, "SELECT solar_cell_id FROM mpp_connection_event WHERE mpp_tracking_slot_id = %s",
+        (slot_id,),
+    ) == new_cell
 
 
 def _spectral_fixture(tmp_path, fixture_name, models):

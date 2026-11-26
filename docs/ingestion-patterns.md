@@ -543,6 +543,12 @@ into a slot that already has an unresolved `'connection'` (and the mirror case o
 check only compares against the immediate neighboring events for that slot, so it assumes history
 is coherent up to the point the row is written.
 
+Because an unresolved `'connection'` is a neighbour of every other event on its slot, two cells
+whose connection intervals do not overlap still trip the check: adding an old cell to a slot
+that already has a new cell fails with `already has a connection event at or before/after`. The
+reproduction, the exact errors and the database test are in
+[docs/mpp-connection-coherence.md](mpp-connection-coherence.md).
+
 ### Derive current connection state
 
 **What cell is currently in slot X?**
