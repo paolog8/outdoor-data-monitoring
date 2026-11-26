@@ -11,9 +11,11 @@ test run never leaves a head behind that a real spectral file would fail on.
 import datetime
 import logging
 import os
+import uuid
 from pathlib import Path
 
 import psycopg2
+import psycopg2.extras
 import pytest
 
 pytestmark = pytest.mark.db
@@ -46,6 +48,9 @@ def conn():
 
 
 def _cleanup(connection):
+    # A test that failed while a statement or a commit was rejected can leave the session in
+    # an aborted transaction; clearing it first keeps one failure from erroring the next test.
+    connection.rollback()
     with connection.cursor() as cur:
         cur.execute("DELETE FROM mpp_measurement WHERE timestamp < '2000-01-01'")
         cur.execute("DELETE FROM temperature_measurement WHERE timestamp < '2000-01-01'")
@@ -68,9 +73,9 @@ def _cleanup(connection):
         cur.execute("DELETE FROM ingestion_log WHERE folder_name LIKE 'data_1999%'"
                     " OR folder_name LIKE 'all_1999%'"
                     " OR folder_name LIKE 'spectral:test/%'")
-        # The connection-coherence test registers cells with TEST- names; deleting the
-        # cell cascades to its connection events and releases the slot again.
-        cur.execute("DELETE FROM solar_cell WHERE name LIKE 'TEST-%'")
+        # The connection-coherence tests register cells with TEST-COHERENCE- names; deleting
+        # the cell cascades to its connection events and releases the slot again.
+        cur.execute("DELETE FROM solar_cell WHERE name LIKE 'TEST-COHERENCE-%'")
     connection.commit()
 
 
@@ -331,7 +336,11 @@ def test_early_export_with_temperature_csv(conn, tmp_path):
 
 
 def _free_slot(conn):
-    """A registry slot without connection events, so the test does not depend on dev history."""
+    """A registry slot without connection events.
+
+    The tests write their own history, so they need a slot that has none; a slot that already
+    has events belongs to whatever data the target database holds.
+    """
     slots = _slot_map(conn)
     with conn.cursor() as cur:
         cur.execute("SELECT DISTINCT mpp_tracking_slot_id FROM mpp_connection_event")
@@ -341,69 +350,166 @@ def _free_slot(conn):
     return free[0]
 
 
-def _create_cell(conn, name):
+def _create_cell(conn, purpose):
+    """A cell named TEST-COHERENCE-<purpose>-<random>, so runs cannot collide."""
+    name = f"TEST-COHERENCE-{purpose}-{uuid.uuid4().hex[:8]}"
     with conn.cursor() as cur:
         cur.execute("INSERT INTO solar_cell (name) VALUES (%s) RETURNING id", (name,))
         return cur.fetchone()[0]
 
 
-def _connect(conn, cell_id, slot_id, timestamp):
-    """Connects a cell the way the Events setup tab does: MPP mode set, date at 00:00 UTC."""
+def _event(cell_id, slot_id, event_type, timestamp):
+    return {
+        "event_type": event_type,
+        "timestamp": timestamp,
+        "cell_id": cell_id,
+        "slot_id": slot_id,
+    }
+
+
+def _insert_events(conn, rows):
+    """Writes connection events the way the Events setup tab does.
+
+    dashboard/db.py:insert_events() sends every row of one submit as a batch in grid order
+    inside a single transaction, so a cell's 'connection' row reaches the database before its
+    'disconnection' row and the coherence trigger only sees the finished transaction.
+    """
     with conn.cursor() as cur:
-        cur.execute(
+        psycopg2.extras.execute_batch(
+            cur,
             """INSERT INTO mpp_connection_event
                    (event_type, mode_id, timestamp, solar_cell_id, mpp_tracking_slot_id)
-               VALUES ('connection',
-                       (SELECT id FROM mpp_connection_mode WHERE code = 'mpp_tracking'),
-                       %s, %s, %s)""",
-            (timestamp, cell_id, slot_id),
+               VALUES (%(event_type)s,
+                       CASE WHEN %(event_type)s = 'connection'
+                            THEN (SELECT id FROM mpp_connection_mode
+                                  WHERE code = 'mpp_tracking') END,
+                       %(timestamp)s, %(cell_id)s, %(slot_id)s)""",
+            rows,
         )
     conn.commit()
 
 
-@pytest.mark.parametrize(
-    "old_date, expected_neighbour",
-    [
-        (utc(1999, 7, 1), "at or before"),   # the old cell's history is later than the new cell
-        (utc(1999, 6, 1), "at or after"),    # the earlier history lands before the new connection
-    ],
-)
-def test_adding_an_old_cell_to_a_slot_with_a_new_cell_fails_the_coherence_check(
-    conn, old_date, expected_neighbour
-):
-    """Reproduction of the dashboard error: an old cell is added to a channel that has a new one.
+def _slot_events(conn, slot_id):
+    """(cell_id, event_type, timestamp) of the slot, oldest first."""
+    with conn.cursor() as cur:
+        cur.execute(
+            """SELECT solar_cell_id, event_type, timestamp
+               FROM mpp_connection_event WHERE mpp_tracking_slot_id = %s
+               ORDER BY timestamp, id""",
+            (slot_id,),
+        )
+        return cur.fetchall()
 
-    The slot already has the new cell's connection (1999-06-15, 00:00 UTC, as the setup tab
-    dates a connection). Adding the old cell's connection then trips the V40 trigger whatever
-    that date is, although the two cells were never connected at the same time: the trigger
-    only compares the new row with its immediate neighbour on the slot, which is the new
-    cell's unresolved connection.
 
-    This test pins the current, broken behaviour on purpose. The follow-up task that fixes
-    the race condition must invert it, not preserve it.
+def test_connection_coherence_old_cell_joins_a_slot_with_a_connected_cell(conn):
+    """An old cell joins a channel whose new cell is still connected.
+
+    The setup tab submits the old cell's connection and its disconnection together, dated
+    before the new cell's (still open) connection. The interval does not overlap, so the
+    slot stays coherent and the submission goes through: the coherence check runs at COMMIT
+    and never sees the half-written state in which the old cell's connection is on the slot
+    without its disconnection.
     """
     _, slot_id = _free_slot(conn)
-    new_cell = _create_cell(conn, "TEST-NEW-CELL")
-    old_cell = _create_cell(conn, "TEST-OLD-CELL")
+    new_cell = _create_cell(conn, "new")
+    old_cell = _create_cell(conn, "old")
     conn.commit()
 
-    _connect(conn, new_cell, slot_id, utc(1999, 6, 15))
+    # The new cell is on the channel since 1999-06-15 (00:00 UTC, as the setup tab dates it)
+    # and has no disconnection, so it is still connected.
+    _insert_events(conn, [_event(new_cell, slot_id, "connection", utc(1999, 6, 15))])
 
-    with pytest.raises(psycopg2.errors.CheckViolation) as excinfo:
-        _connect(conn, old_cell, slot_id, old_date)
-    conn.rollback()
+    _insert_events(
+        conn,
+        [
+            _event(old_cell, slot_id, "connection", utc(1999, 6, 1)),
+            _event(old_cell, slot_id, "disconnection", utc(1999, 6, 10)),
+        ],
+    )
 
-    message = str(excinfo.value)
-    assert f"slot {slot_id} already has a connection event {expected_neighbour}" in message
-    # Only the new cell's connection is on the slot; the old one was rolled back.
+    assert _slot_events(conn, slot_id) == [
+        (old_cell, "connection", utc(1999, 6, 1)),
+        (old_cell, "disconnection", utc(1999, 6, 10)),
+        (new_cell, "connection", utc(1999, 6, 15)),
+    ]
+    # The slot still belongs to the new cell.
     assert _scalar(
-        conn, "SELECT count(*) FROM mpp_connection_event WHERE mpp_tracking_slot_id = %s",
-        (slot_id,),
-    ) == 1
-    assert _scalar(
-        conn, "SELECT solar_cell_id FROM mpp_connection_event WHERE mpp_tracking_slot_id = %s",
+        conn,
+        """SELECT solar_cell_id FROM mpp_connection_event
+           WHERE mpp_tracking_slot_id = %s ORDER BY timestamp DESC, id DESC LIMIT 1""",
         (slot_id,),
     ) == new_cell
+
+
+@pytest.mark.parametrize(
+    "old_date",
+    [
+        utc(1999, 7, 1),  # after the new cell's connection
+        utc(1999, 6, 1),  # before it, but the old cell never gets disconnected
+    ],
+)
+def test_connection_coherence_second_open_connection_is_rejected(conn, old_date):
+    """Two cells connected at the same time on one slot stay rejected.
+
+    The old cell is submitted without a disconnection, so it would be the second open
+    connection of the slot. The check has to reject it whatever its date, and the whole
+    submission has to leave nothing behind.
+    """
+    _, slot_id = _free_slot(conn)
+    new_cell = _create_cell(conn, "new")
+    old_cell = _create_cell(conn, "old")
+    conn.commit()
+    _insert_events(conn, [_event(new_cell, slot_id, "connection", utc(1999, 6, 15))])
+
+    with pytest.raises(psycopg2.errors.CheckViolation) as excinfo:
+        _insert_events(conn, [_event(old_cell, slot_id, "connection", old_date)])
+    conn.rollback()
+
+    assert f"slot {slot_id}" in str(excinfo.value)
+    assert "two connection events in a row" in str(excinfo.value)
+    assert _slot_events(conn, slot_id) == [(new_cell, "connection", utc(1999, 6, 15))]
+
+
+def test_connection_coherence_overlapping_interval_is_rejected(conn):
+    """A closed interval that runs into the connected cell's time window is a double booking."""
+    _, slot_id = _free_slot(conn)
+    new_cell = _create_cell(conn, "new")
+    old_cell = _create_cell(conn, "old")
+    conn.commit()
+    _insert_events(conn, [_event(new_cell, slot_id, "connection", utc(1999, 6, 15))])
+
+    # 1999-06-01 .. 1999-06-20 overlaps 1999-06-15 .. (still open).
+    with pytest.raises(psycopg2.errors.CheckViolation):
+        _insert_events(
+            conn,
+            [
+                _event(old_cell, slot_id, "connection", utc(1999, 6, 1)),
+                _event(old_cell, slot_id, "disconnection", utc(1999, 6, 20)),
+            ],
+        )
+    conn.rollback()
+
+    assert _slot_events(conn, slot_id) == [(new_cell, "connection", utc(1999, 6, 15))]
+
+
+def test_connection_coherence_second_disconnection_is_rejected(conn):
+    """The mirror case: a disconnection that closes nothing is still rejected."""
+    _, slot_id = _free_slot(conn)
+    new_cell = _create_cell(conn, "new")
+    conn.commit()
+    _insert_events(
+        conn,
+        [
+            _event(new_cell, slot_id, "connection", utc(1999, 6, 15)),
+            _event(new_cell, slot_id, "disconnection", utc(1999, 6, 20)),
+        ],
+    )
+
+    with pytest.raises(psycopg2.errors.CheckViolation):
+        _insert_events(conn, [_event(new_cell, slot_id, "disconnection", utc(1999, 6, 25))])
+    conn.rollback()
+
+    assert len(_slot_events(conn, slot_id)) == 2
 
 
 def _spectral_fixture(tmp_path, fixture_name, models):

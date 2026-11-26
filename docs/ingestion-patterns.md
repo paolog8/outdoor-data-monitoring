@@ -535,18 +535,20 @@ populated by the ingestion pipeline.
 `mpp_connection_event` is an append-only event log. Current connection state is always derived
 by finding the latest event for a given cell or slot — there is no separate "current state" table.
 
-A `BEFORE INSERT OR UPDATE` trigger (`trg_check_mpp_connection_event_coherence`, added in V40)
-enforces that, per `mpp_tracking_slot_id`, `event_type` strictly alternates between `'connection'`
-and `'disconnection'` when ordered by `timestamp`. This rejects inserting a `'connection'` event
-into a slot that already has an unresolved `'connection'` (and the mirror case of an extra
-`'disconnection'`), including backfilled events landing inside an already-resolved interval. The
-check only compares against the immediate neighboring events for that slot, so it assumes history
-is coherent up to the point the row is written.
+A deferred constraint trigger (`trg_check_mpp_connection_event_coherence`, a per-row `BEFORE`
+trigger in V40, deferred to `COMMIT` in V45) enforces that, per `mpp_tracking_slot_id`,
+`event_type` strictly alternates between `'connection'` and `'disconnection'` when the slot's
+events are ordered by `(timestamp, id)`. This rejects a `'connection'` event while a slot already
+has an unresolved `'connection'` (and the mirror case of an extra `'disconnection'`), including
+backfilled events landing inside an already-resolved interval.
 
-Because an unresolved `'connection'` is a neighbour of every other event on its slot, two cells
-whose connection intervals do not overlap still trip the check: adding an old cell to a slot
-that already has a new cell fails with `already has a connection event at or before/after`. The
-reproduction, the exact errors and the database test are in
+The check runs over the whole history of the affected slot at the end of the transaction, not
+row by row, because one submit writes a pair of rows: the Events setup tab writes a cell's
+`'connection'` before its `'disconnection'`. Connecting an old cell to a slot whose cell is
+still connected therefore needs the pair in one transaction - the interval has to end before
+the connected cell's connection - and is accepted, while a second open connection or an
+overlapping interval is still rejected and rolls the submit back. Writing such a pair as two
+separate transactions fails. The reproduction, the exact errors and the database tests are in
 [docs/mpp-connection-coherence.md](mpp-connection-coherence.md).
 
 ### Derive current connection state
