@@ -34,7 +34,8 @@ Identified 2026-06-12 during a full review of both repos. The previous backlog
 - **Tests for the ingestion parsers.** `ingestion/tests/test_parsers.py` parses snippets and
   whole files of every export type (MPP, temperature, irradiance, sun tracker, spectral),
   `test_ingestion_logging.py` covers the dry-run logging, `test_module_imports.py` catches a
-  lost module-level import with pyflakes, and `test_ingest_db.py` ingests a daily export, an
+  lost module-level import with pyflakes in `ingestion/`, `scripts/` and `dashboard/`, and
+  `test_ingest_db.py` ingests a daily export, an
   early export and spectral files against a database (CI runs them with TimescaleDB).
 
 ## Open items (this repo — measurement PC)
