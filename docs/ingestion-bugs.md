@@ -9,6 +9,14 @@ This note records what was reproduced, what caused each one, and what to look at
 first bug has a code fix that is already on `main`; the second one can only be confirmed on
 the outdoor pc, because it needs the production `ingestion_log` and the container history.
 
+## Where ingestion failures are visible
+
+The System Overview dashboard reads the replicated `ingestion_log` in two tables:
+**Ingestion Runs (edge)** lists the 20 most recent rows with their status and error message,
+and **Failed Ingestion Runs (edge)** lists only the `failed` rows, newest first. The second
+table keeps a failure visible after enough successful folders have pushed it out of the recent
+list. Both panels come from `grafana/dashboards/system-overview.json` in this repository.
+
 ## `data_20260803`: `name 'csv' is not defined`
 
 ### Reproduction
