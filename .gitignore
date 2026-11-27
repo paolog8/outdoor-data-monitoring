@@ -14,3 +14,11 @@ dev-migrations/
 # local virtualenv
 .venv/
 .pytest_cache/
+
+# test and packaging artifacts
+.coverage
+htmlcov/
+*.egg-info/
+
+# notebook checkpoints
+.ipynb_checkpoints/
