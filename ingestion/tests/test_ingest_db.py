@@ -49,7 +49,8 @@ def conn():
 
 def _cleanup(connection):
     # A test that failed while a statement or a commit was rejected can leave the session in
-    # an aborted transaction; clearing it first keeps one failure from erroring the next test.
+    # an aborted transaction; clearing it first lets this cleanup itself run (it only runs at
+    # teardown of the module, not between tests).
     connection.rollback()
     with connection.cursor() as cur:
         cur.execute("DELETE FROM mpp_measurement WHERE timestamp < '2000-01-01'")
@@ -490,6 +491,56 @@ def test_connection_coherence_overlapping_interval_is_rejected(conn):
     conn.rollback()
 
     assert _slot_events(conn, slot_id) == [(new_cell, "connection", utc(1999, 6, 15))]
+
+
+def test_connection_coherence_moving_an_event_checks_both_slots(conn):
+    """An UPDATE that moves an event to another slot is validated on the slot it leaves too."""
+    slots = _slot_map(conn)
+    with conn.cursor() as cur:
+        cur.execute("SELECT DISTINCT mpp_tracking_slot_id FROM mpp_connection_event")
+        used = {row[0] for row in cur.fetchall()}
+    free = sorted(slot_id for slot_id in slots.values() if slot_id not in used)
+    assert len(free) >= 2, "two tracker slots without connection events are needed"
+    slot_a, slot_b = free[:2]
+    first, second = _create_cell(conn, "first"), _create_cell(conn, "second")
+    conn.commit()
+    _insert_events(
+        conn,
+        [
+            _event(first, slot_a, "connection", utc(1999, 6, 1)),
+            _event(first, slot_a, "disconnection", utc(1999, 6, 10)),
+            _event(second, slot_a, "connection", utc(1999, 6, 15)),
+            _event(second, slot_a, "disconnection", utc(1999, 6, 20)),
+        ],
+    )
+
+    def move(cell_id, event_type, to_slot):
+        with conn.cursor() as cur:
+            cur.execute(
+                """UPDATE mpp_connection_event SET mpp_tracking_slot_id = %s
+                   WHERE solar_cell_id = %s AND event_type = %s""",
+                (to_slot, cell_id, event_type),
+            )
+        conn.commit()
+
+    # Only the second cell's connection moves: slot B gets a lone connection, which is fine,
+    # but slot A is left with two disconnections in a row. Only the check of the slot the
+    # event leaves can catch that.
+    with pytest.raises(psycopg2.errors.CheckViolation):
+        move(second, "connection", slot_b)
+    conn.rollback()
+    assert len(_slot_events(conn, slot_a)) == 4 and not _slot_events(conn, slot_b)
+
+    # A whole closed interval moves in one transaction: both slots stay coherent.
+    with conn.cursor() as cur:
+        cur.execute(
+            """UPDATE mpp_connection_event SET mpp_tracking_slot_id = %s
+               WHERE solar_cell_id = %s""",
+            (slot_b, second),
+        )
+    conn.commit()
+    assert [row[0] for row in _slot_events(conn, slot_a)] == [first, first]
+    assert [row[0] for row in _slot_events(conn, slot_b)] == [second, second]
 
 
 def test_connection_coherence_second_disconnection_is_rejected(conn):

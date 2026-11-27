@@ -51,10 +51,14 @@ concurrent request was needed, the outcome was deterministic. What raced was the
 against the *unfinished* transaction: it validated an intermediate state that the transaction
 never meant to keep.
 
-There is a real, unrelated race in the same function - `insert_events()` reads the slot's
+There is a real race in the same function, left as it is: `insert_events()` reads the slot's
 existing events and then inserts the ones it did not find, so two submits at the same moment
-can both insert the same row - but that can only produce a duplicate event, not this error,
-and it is not addressed here.
+can both insert the same row. Under V45 that is not harmless: if the second transaction's
+`COMMIT` sees the first one's committed row, the slot shows two events of one type in a row
+and the second submit fails with this same coherence error, now intermittently and only
+between two concurrent submits. A unique index on
+`(mpp_tracking_slot_id, solar_cell_id, event_type, timestamp)` with `ON CONFLICT DO NOTHING`
+in `insert_events()` would close the window; it is not part of V45.
 
 ## The fix (V45)
 
@@ -90,6 +94,27 @@ Incoherent mpp_connection_event: slot 1 (DOC-SLOT) has two connection events in 
 connection of DOC-OTHER at 1999-07-01 00:00:00+00 after connection of DOC-NEW at
 1999-06-15 00:00:00+00; events on one slot must alternate between connection and disconnection
 ```
+
+## Before deploying V45: the stored history has to alternate already
+
+V45 validates the whole history of a slot whenever one of its events is written, so a slot
+whose stored history does not alternate (possible before V40, or after a manual delete)
+rejects *every* later write on it, including a perfectly coherent new interval. V40 assumed
+a coherent history too, but it only looked at the neighbours of the new row. Run this on the
+database before applying V45; it must return no rows:
+
+```sql
+SELECT s.slot_code, e.timestamp, e.event_type, c.name AS cell
+FROM (SELECT *, lag(event_type) OVER (PARTITION BY mpp_tracking_slot_id
+                                      ORDER BY timestamp, id) AS previous_type
+      FROM mpp_connection_event) e
+JOIN mpp_tracking_slot s ON s.id = e.mpp_tracking_slot_id
+JOIN solar_cell c ON c.id = e.solar_cell_id
+WHERE e.previous_type = e.event_type
+ORDER BY s.slot_code, e.timestamp;
+```
+
+Each row it returns is the second event of a bad pair; fix those rows first.
 
 ## What is still rejected
 
@@ -161,8 +186,9 @@ Observed on PostgreSQL 17 with TimescaleDB 2.25.2 and migrations V1-V45:
  1999-06-15 00:00:00+00 | connection    | DOC-NEW
 ```
 
-The same rows submitted as two separate transactions still fail, because each transaction has
-to be coherent on its own - a `'connection'` alone is a second open connection:
+Each transaction has to be coherent on its own: a `'connection'` of another cell (here
+`DOC-OTHER`, dated 1999-07-01, after `DOC-NEW` and without a disconnection) submitted alone is a
+second open connection and fails at `COMMIT`:
 
 ```
 ERROR:  Incoherent mpp_connection_event: slot 1 (DOC-SLOT) has two connection events in a row,
@@ -191,7 +217,13 @@ and transaction shape as `insert_events()`:
   that must keep failing;
 * `test_connection_coherence_overlapping_interval_is_rejected` - a closed interval that runs
   into the connected cell's time window;
-* `test_connection_coherence_second_disconnection_is_rejected` - the mirror case of V40.
+* `test_connection_coherence_second_disconnection_is_rejected` - the mirror case of V40;
+* `test_connection_coherence_moving_an_event_checks_both_slots` - an `UPDATE` that moves an
+  event to another slot validates the slot it leaves and the slot it joins.
+
+What is tested is the SQL, with the batch and transaction shape of `insert_events()`; the
+real `insert_events()` was run by hand once with Streamlit stubbed out, and nobody has
+submitted the setup tab in a running dashboard.
 
 They need a slot without connection events and clean their own `TEST-COHERENCE-` cells up
 again:
