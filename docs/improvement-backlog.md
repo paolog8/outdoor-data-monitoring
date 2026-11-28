@@ -38,6 +38,13 @@ Identified 2026-06-12 during a full review of both repos. The previous backlog
   `test_ingest_db.py` ingests a daily export, an
   early export and spectral files against a database (CI runs them with TimescaleDB).
 
+## Done in the 2026-11-27 review
+
+- **Tracked generated files.** Checked all 130 tracked files for generated artifacts: none are
+  left. The ingestion fixtures, the spectral notebook (no stored outputs), `.env.dev` and the
+  Grafana JSON are intentional. `.gitignore` now also covers `.ipynb_checkpoints/`,
+  `.coverage`, `htmlcov/` and `*.egg-info/`, so the usual test and notebook by-products stay out.
+
 ## Open items (this repo — measurement PC)
 
 1. **No backup strategy for the local Postgres.** The hub replica covers replicated

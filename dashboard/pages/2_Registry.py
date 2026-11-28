@@ -584,7 +584,7 @@ def _render_cells_tab():
             "Published",
             value=bool(cell_data["published"]),
             help=(
-                "Shareable outside the group, e.g. with TruStable. "
+                "Shareable outside the group, e.g. with an external partner. "
                 "Off for every new cell unless set here."
             ),
             key=f"edit_published_{cell_data['id']}",

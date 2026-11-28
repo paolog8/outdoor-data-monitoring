@@ -22,7 +22,7 @@ solar_cell
 ### Published flag
 
 `published` (migration `V38`) marks a cell whose data may be shared outside the group,
-for example with TruStable. It defaults to `FALSE` for every existing and new cell, and is
+for example with an external partner. It defaults to `FALSE` for every existing and new cell, and is
 edited per cell in the dashboard under **Registry → Cells → Edit existing cell**. `NULL`
 behaves like `FALSE`.
 

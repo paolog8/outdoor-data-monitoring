@@ -572,7 +572,6 @@ def _resolve_setup_rows(
 
 def _render_setup_tab():
     existing_cells = load_cells()
-    existing_names = {name for _, name in existing_cells}
     sensors = load_sensors()
     sensor_labels = []
     sensor_id_by_label = {}
@@ -600,7 +599,6 @@ def _render_setup_tab():
     experiment_options = _experiment_options()
     cell_type_options = _cell_type_options()
     polarity_options = _polarity_options()
-    polarity_names = list(polarity_options.keys())
 
     _render_batch_builder(existing_cells, _add_setup_rows, "setup")
 
