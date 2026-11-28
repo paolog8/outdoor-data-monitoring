@@ -13,9 +13,10 @@ the outdoor pc, because it needs the production `ingestion_log` and the containe
 
 The System Overview dashboard reads the replicated `ingestion_log` in two tables:
 **Ingestion Runs (edge)** lists the 20 most recent rows with their status and error message,
-and **Failed Ingestion Runs (edge)** lists only the `failed` rows, newest first. The second
-table keeps a failure visible after enough successful folders have pushed it out of the recent
-list. Both panels come from `grafana/dashboards/system-overview.json` in this repository.
+and **Failed Ingestion Runs (edge)** lists every `failed` row, newest first, with no row limit.
+The second table keeps a failure visible after enough successful folders have pushed it out of
+the recent list, however many there are. Both panels come from
+`grafana/dashboards/system-overview.json` in this repository.
 
 ## `data_20260803`: `name 'csv' is not defined`
 

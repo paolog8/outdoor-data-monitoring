@@ -959,7 +959,7 @@
             "uid": "ffk21zlrlrqioe"
           },
           "format": "table",
-          "rawSql": "SELECT\n  started_at    AS \"Started\",\n  folder_name   AS \"Folder / File\",\n  completed_at  AS \"Completed\",\n  rows_inserted AS \"Rows\",\n  COALESCE(error_message, '') AS \"Error\"\nFROM ingestion_log\nWHERE status = 'failed'\nORDER BY started_at DESC\nLIMIT 20"
+          "rawSql": "SELECT\n  started_at    AS \"Started\",\n  folder_name   AS \"Folder / File\",\n  completed_at  AS \"Completed\",\n  rows_inserted AS \"Rows\",\n  COALESCE(error_message, '') AS \"Error\"\nFROM ingestion_log\nWHERE status = 'failed'\nORDER BY started_at DESC"
         }
       ],
       "options": {
