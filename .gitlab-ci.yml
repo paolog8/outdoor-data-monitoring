@@ -45,6 +45,9 @@ test:
     FLYWAY_PASSWORD: test
     FLYWAY_LOCATIONS: filesystem:migrations
     FLYWAY_PLACEHOLDERS_SYM_PASSWORD: test
+    # The database service can need more than a minute to come up on the runner;
+    # Flyway tries to connect once a second for up to this many attempts.
+    FLYWAY_CONNECT_RETRIES: "120"
     INGEST_TEST_DB: "1"
     PGHOST: postgres
     PGPORT: "5432"
