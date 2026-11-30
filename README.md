@@ -12,6 +12,14 @@ data exports ──► ingestion (daily cron) ──► Postgres/TimescaleDB ─
                             Streamlit dashboard ───┘  (registry + connection events)
 ```
 
+## Where the repository lives
+
+The repository is hosted on the institute's GitLab,
+`git@codebase.helmholtz.cloud:outdoor-performance-group/outdoor-setups/outdoor-data-monitoring.git`
+(the remote `origin`). The former GitHub repository `paolog8/outdoor-data-monitoring` is kept
+as the remote `github` only until it is archived; it is a read-only mirror and receives no
+work. CI runs from `.gitlab-ci.yml`; `.github/workflows/validate.yml` stays for the mirror.
+
 ## Services (`docker-compose.yml`)
 
 | Service | Purpose |
@@ -117,7 +125,8 @@ top-level `migrations/V*.sql` files, and never starts SymmetricDS. CI runs the s
 against a fresh TimescaleDB with the migrations applied.
 
 Branches: work on feature branches, merge into `develop` after tests pass; `main` is what runs
-on the PC, updated only by merging `develop`.
+on the PC, updated only by merging `develop`. `wip/` and `ux/` branches are short-lived: delete
+a branch once it is merged into `develop` and remove its worktree.
 
 ## Backups
 
