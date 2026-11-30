@@ -1,0 +1,59 @@
+# Same checks as the former .github/workflows/validate.yml.
+# Needs a runner with the Docker executor; no privileged mode or docker-in-docker.
+
+stages:
+  - validate
+  - test
+
+validate:
+  stage: validate
+  image: python:3.12-slim
+  script:
+    - python3 -m compileall -q dashboard ingestion
+    - echo "Python syntax OK."
+    # Migration numbering: append-only, no gaps beyond the known V13
+    - |
+      python3 - <<'PY'
+      import re, glob, sys
+      versions = sorted(int(re.match(r'V(\d+)__', f.split('/')[-1]).group(1))
+                        for f in glob.glob('migrations/V*.sql'))
+      dupes = {v for v in versions if versions.count(v) > 1}
+      if dupes:
+          sys.exit(f"duplicate migration versions: {dupes}")
+      expected = [v for v in range(versions[0], versions[-1] + 1) if v != 13]
+      missing = set(expected) - set(versions)
+      if missing:
+          sys.exit(f"missing migration versions: {sorted(missing)}")
+      print(f"Migrations OK: V{versions[0]}-V{versions[-1]} ({len(versions)} files)")
+      PY
+
+test:
+  stage: test
+  # The Flyway image runs the migrations; Python is added to it for the tests.
+  image:
+    name: flyway/flyway:11-alpine
+    entrypoint: [""]
+  services:
+    - name: timescale/timescaledb:2.25.2-pg17
+      alias: postgres
+  variables:
+    POSTGRES_DB: outdoor_test
+    POSTGRES_USER: test
+    POSTGRES_PASSWORD: test
+    FLYWAY_URL: jdbc:postgresql://postgres:5432/outdoor_test
+    FLYWAY_USER: test
+    FLYWAY_PASSWORD: test
+    FLYWAY_LOCATIONS: filesystem:migrations
+    FLYWAY_PLACEHOLDERS_SYM_PASSWORD: test
+    INGEST_TEST_DB: "1"
+    PGHOST: postgres
+    PGPORT: "5432"
+    PGDATABASE: outdoor_test
+    PGUSER: test
+    PGPASSWORD: test
+  script:
+    - apk add --no-cache python3 py3-pip
+    - python3 -m venv /tmp/venv
+    - /tmp/venv/bin/pip install -q -r requirements-dev.txt
+    - flyway migrate
+    - /tmp/venv/bin/pytest -q

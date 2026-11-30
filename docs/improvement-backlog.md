@@ -23,7 +23,7 @@ Identified 2026-06-12 during a full review of both repos. The previous backlog
   per-row validation; resolves owner/manufacturer/group/cell_type/experiment by name.
 - **Grafana deep-links**: cell edit form links to the hub's Single Cell Deep-Dive
   (`GRAFANA_BASE_URL` env var, wired through docker-compose; set it in `.env`).
-- **CI**: Python syntax check + migration numbering validation (GitHub Actions).
+- **CI**: Python syntax check + migration numbering validation (GitLab CI, `.gitlab-ci.yml`; the GitHub workflow is kept for the GitHub copy).
 - **Pinned flyway image** to `11-alpine` (was `:latest`).
 - Hub side (branch `feature/system-overview-rework`): connection-event annotations on
   Deep-Dive/Degradation, experiment filter on Multi-Cell Comparison, Daily Energy Yield
