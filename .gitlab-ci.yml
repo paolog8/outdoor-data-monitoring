@@ -45,16 +45,12 @@ test:
     FLYWAY_PASSWORD: test
     FLYWAY_LOCATIONS: filesystem:migrations
     FLYWAY_PLACEHOLDERS_SYM_PASSWORD: test
-    # The database service can need more than a minute to come up on the runner;
-    # Flyway tries to connect once a second for up to this many attempts.
-    FLYWAY_CONNECT_RETRIES: "120"
     INGEST_TEST_DB: "1"
-    PGHOST: postgres
-    PGPORT: "5432"
-    PGDATABASE: outdoor_test
-    PGUSER: test
-    PGPASSWORD: test
+  # The PG* variables are set in the script, not here: job variables are also
+  # passed to the database service, whose start-up script would then try to
+  # reach the host "postgres" from inside itself and never finish.
   script:
+    - export PGHOST=postgres PGPORT=5432 PGDATABASE=outdoor_test PGUSER=test PGPASSWORD=test
     - apk add --no-cache python3 py3-pip
     - python3 -m venv /tmp/venv
     - /tmp/venv/bin/pip install -q -r requirements-dev.txt
