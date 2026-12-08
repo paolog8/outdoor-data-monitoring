@@ -551,6 +551,16 @@ overlapping interval is still rejected and rolls the submit back. Writing such a
 separate transactions fails. The reproduction, the exact errors and the database tests are in
 [docs/mpp-connection-coherence.md](mpp-connection-coherence.md).
 
+Event timestamps entered in the dashboard are local (`Europe/Berlin`) and stored as UTC, and a date
+with no time of day means the start of that day: `00:00` for a disconnection, `00:01` for a
+connection (`dashboard/event_time.py`). The minute of separation is deliberate. A cell leaving a slot
+and the next one taking it over on the same date otherwise both land on that day's boundary, and the
+newer `'connection'` sorts before the older `'disconnection'` - two open connections, which the
+trigger rejects. The cost is the outgoing cell's last day, which the operator can keep by giving the
+disconnection a time. On a database that still has the per-row V40 trigger, `insert_events()` also
+sorts its batch so the disconnection is written first; under V45's deferred check the order no
+longer matters.
+
 ### Derive current connection state
 
 **What cell is currently in slot X?**

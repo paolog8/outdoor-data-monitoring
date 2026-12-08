@@ -132,6 +132,16 @@ A closed interval that starts after the connected cell's connection is rejected 
 reason: it overlaps while the new cell has no disconnection yet. Closing the new cell first
 makes the slot free again.
 
+This also constrains the *dates* a handover can be entered with. A cell leaving a slot and the next
+one taking it over on the same date used to be impossible: dated by day alone, the disconnection sat
+at the end of the day and the new connection at the start of it, so the new connection sorted first
+and the slot read two open connections. The dashboard now resolves a date without a time to the
+start of that local day, `00:00` for the disconnection and `00:01` for the connection
+(`dashboard/event_time.py`), so a same-date handover is accepted and orders as old cell out, new
+cell in. The outgoing cell loses that last day unless the disconnection is given a time;
+`insert_events()` writes the batch disconnection-first for the benefit of databases that still have
+the per-row V40 trigger.
+
 ## Reproduce it by hand
 
 In a throwaway database with the migrations applied (never production). `mpp_tracker` is
