@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime, time, timedelta
 
 import pandas as pd
 import streamlit as st
@@ -24,12 +24,12 @@ from db import (
     load_trackers,
     parse_board_channel,
     recent_connection_events,
-    to_timestamptz,
     tracker_status_snapshot,
     update_cell_metadata,
     upsert_experiment,
     upsert_scientist,
 )
+from event_time import LOCAL_TZ, to_timestamptz
 
 SETUP_COLUMNS = [
     "cell_name",
@@ -51,24 +51,24 @@ SETUP_COLUMNS = [
     "experiment",
     "disconnect_date",
 ]
-SETUP_DATE_COLUMNS = {"connect_date", "disconnect_date"}
+SETUP_DATETIME_COLUMNS = {"connect_date", "disconnect_date"}
 SETUP_NUMERIC_COLUMNS = {"area_cm2", "initial_pce"}
 SETUP_TEXT_COLUMNS = [
     col
     for col in SETUP_COLUMNS
-    if col not in SETUP_DATE_COLUMNS and col not in SETUP_NUMERIC_COLUMNS
+    if col not in SETUP_DATETIME_COLUMNS and col not in SETUP_NUMERIC_COLUMNS
 ]
 
 
 def _build_setup_df(rows):
     """Builds the setup grid DataFrame with explicit dtypes. A column that is
     None in every row would otherwise be inferred as float64 by pandas (NaN),
-    which the TextColumn/SelectboxColumn/DateColumn configs reject as an
+    which the TextColumn/SelectboxColumn/DatetimeColumn configs reject as an
     incompatible dtype for editing."""
     df = pd.DataFrame(rows, columns=SETUP_COLUMNS)
     for col in SETUP_TEXT_COLUMNS:
         df[col] = df[col].astype(object)
-    for col in SETUP_DATE_COLUMNS:
+    for col in SETUP_DATETIME_COLUMNS:
         df[col] = df[col].astype(object)
     for col in SETUP_NUMERIC_COLUMNS:
         df[col] = pd.to_numeric(df[col], errors="coerce")
@@ -231,9 +231,9 @@ def _sync_setup_rows_from_editor():
     df = _build_setup_df(st.session_state.setup_rows)
     for row_index, changes in editor_state.get("edited_rows", {}).items():
         for col, value in changes.items():
-            if col in SETUP_DATE_COLUMNS and isinstance(value, str):
+            if col in SETUP_DATETIME_COLUMNS and isinstance(value, str):
                 try:
-                    value = _cell_date(value)
+                    value = _cell_datetime(value)
                 except (TypeError, ValueError):
                     pass
             df.at[int(row_index), col] = value
@@ -243,11 +243,11 @@ def _sync_setup_rows_from_editor():
     added_rows = editor_state.get("added_rows")
     if added_rows:
         for added_row in added_rows:
-            for col in SETUP_DATE_COLUMNS:
+            for col in SETUP_DATETIME_COLUMNS:
                 value = added_row.get(col)
                 if isinstance(value, str):
                     try:
-                        added_row[col] = _cell_date(value)
+                        added_row[col] = _cell_datetime(value)
                     except (TypeError, ValueError):
                         pass
         added_df = _build_setup_df(added_rows)
@@ -257,15 +257,23 @@ def _sync_setup_rows_from_editor():
     st.session_state.setup_rows = df.to_dict("records")
 
 
-def _render_date_picker(prefix):
+def _render_datetime_picker(prefix, default_time):
+    """Date and time of a teardown event. The time defaults to `default_time`
+    (00:00, the start of the day) so that leaving it alone gives the same-date
+    ordering the setup grid relies on."""
+
     def _set_today():
-        st.session_state[f"{prefix}_event_date"] = date.today()
+        st.session_state[f"{prefix}_event_date"] = datetime.combine(
+            date.today(), default_time
+        )
 
     col_date, col_btn = st.columns([2, 1])
     with col_date:
-        event_date = st.date_input(
-            "Event date",
+        event_date = st.datetime_input(
+            "Event date and time",
             value=None,
+            step=timedelta(minutes=1),
+            format="YYYY-MM-DD HH:mm",
             key=f"{prefix}_event_date",
         )
     with col_btn:
@@ -273,7 +281,7 @@ def _render_date_picker(prefix):
         st.button("Set to today", key=f"{prefix}_set_today", on_click=_set_today)
     if event_date is None:
         st.markdown(
-            '<p style="color:#ff4b4b; font-size:0.85em; margin-top:-0.5rem">⚠ Date is required</p>',
+            '<p style="color:#ff4b4b; font-size:0.85em; margin-top:-0.5rem">⚠ Date and time are required</p>',
             unsafe_allow_html=True,
         )
     return event_date
@@ -364,16 +372,35 @@ def _cell_str(value):
     return "" if _is_blank(value) else str(value).strip()
 
 
-def _cell_date(value):
-    """Normalizes a data_editor date cell to a datetime.date. Values entered
-    via the date picker come back as datetime/Timestamp objects, but pasted
-    values can come back as plain strings — parse those explicitly instead
-    of passing them through, or downstream code blows up on .year access."""
+def _cell_datetime(value):
+    """Normalizes a data_editor date/time cell to a datetime.datetime, keeping
+    the time of day. Values entered via the picker come back as
+    datetime/Timestamp objects, but pasted values can come back as plain strings
+    — parse those explicitly instead of passing them through, or downstream code
+    blows up on .year access. A bare date becomes midnight, which
+    event_time.to_timestamptz() then reads as 'no time given'."""
     if _is_blank(value):
         return None
     if isinstance(value, str):
-        return pd.to_datetime(value).date()
-    return value.date() if hasattr(value, "date") else value
+        return pd.to_datetime(value).to_pydatetime()
+    if hasattr(value, "to_pydatetime"):  # pandas Timestamp
+        return value.to_pydatetime()
+    if isinstance(value, datetime):
+        return value
+    if isinstance(value, date):
+        return datetime(value.year, value.month, value.day)
+    return value
+
+
+def _stored_at(value, event_type):
+    """The event timestamp the row will be written with, shown back in local time
+    in the validation preview. A value with no time of day is written at 00:00
+    (disconnection) or 00:01 (connection), which this makes visible before the
+    submit."""
+    moment = to_timestamptz(value, event_type)
+    if moment is None:
+        return None
+    return moment.astimezone(LOCAL_TZ).strftime("%Y-%m-%d %H:%M")
 
 
 def _cell_num(value):
@@ -427,18 +454,18 @@ def _resolve_setup_rows(
         is_new = cell_name not in existing_names
 
         try:
-            connect_date = _cell_date(row["connect_date"])
+            connect_date = _cell_datetime(row["connect_date"])
         except (TypeError, ValueError):
-            row_errors.append("connect date is not a valid date")
+            row_errors.append("connect date/time is not valid")
             connect_date = None
         else:
             if connect_date is None:
                 row_errors.append("connect date is required")
 
         try:
-            disconnect_date = _cell_date(row["disconnect_date"])
+            disconnect_date = _cell_datetime(row["disconnect_date"])
         except (TypeError, ValueError):
-            row_errors.append("disconnect date is not a valid date")
+            row_errors.append("disconnect date/time is not valid")
             disconnect_date = None
 
         if (
@@ -446,7 +473,16 @@ def _resolve_setup_rows(
             and disconnect_date is not None
             and disconnect_date < connect_date
         ):
-            row_errors.append("disconnect date must be on or after the connect date")
+            if disconnect_date.date() == connect_date.date():
+                row_errors.append(
+                    "connect and disconnect fall on the same day, and the default "
+                    "times put the disconnection (00:00) before the connection "
+                    "(00:01): give the disconnection a later time"
+                )
+            else:
+                row_errors.append(
+                    "disconnect date must be on or after the connect date"
+                )
 
         board_value = _cell_str(row["board"])
         slot_id = None
@@ -535,6 +571,8 @@ def _resolve_setup_rows(
                 "action": "new cell" if is_new else "existing cell (update)",
                 "connect_date": connect_date,
                 "disconnect_date": disconnect_date,
+                "connect_at": _stored_at(connect_date, "connection"),
+                "disconnect_at": _stored_at(disconnect_date, "disconnection"),
                 "status": "ready" if not row_errors else "; ".join(row_errors),
             }
         )
@@ -703,7 +741,12 @@ def _render_setup_tab():
 
     column_config = {
         "cell_name": st.column_config.TextColumn("Cell name", required=True),
-        "connect_date": st.column_config.DateColumn("Connect date", required=True),
+        "connect_date": st.column_config.DatetimeColumn(
+            "Connect date",
+            required=True,
+            format="YYYY-MM-DD HH:mm",
+            step=timedelta(minutes=1),
+        ),
         "board": st.column_config.SelectboxColumn(
             "Board" if use_board_channel else "Slot", options=board_options
         ),
@@ -747,7 +790,11 @@ def _render_setup_tab():
         "experiment": st.column_config.SelectboxColumn(
             "Experiment", options=list(experiment_options.keys())
         ),
-        "disconnect_date": st.column_config.DateColumn("Disconnect date"),
+        "disconnect_date": st.column_config.DatetimeColumn(
+            "Disconnect date",
+            format="YYYY-MM-DD HH:mm",
+            step=timedelta(minutes=1),
+        ),
     }
     column_order = [col for col in SETUP_COLUMNS if use_board_channel or col != "ch"]
 
@@ -765,6 +812,14 @@ def _render_setup_tab():
         "cell's current registry values when added via 'Add cell(s) to list' "
         "above, and are written back as-is unless you change them. Rows typed "
         "directly into the grid should only be used for genuinely new cells."
+    )
+    st.caption(
+        "Dates are local time (Europe/Berlin). A date without a time means the "
+        "start of that day: a disconnection at 00:00, a connection at 00:01, so "
+        "that a cell leaving a slot and the next one taking it over on the same "
+        "day keep their order. The cost is the outgoing cell's last day — give it "
+        "a time if that day's measurements belong to it. The validation below "
+        "shows the timestamp each row will be stored with."
     )
 
     st.divider()
@@ -931,7 +986,7 @@ def _render_setup_tab():
 
 
 def _render_teardown_tab():
-    event_date = _render_date_picker("teardown")
+    event_date = _render_datetime_picker("teardown", time(0, 0))
     st.divider()
     existing_cells = load_cells()
     cell_id_by_name = {cell_name: cell_id for cell_id, cell_name in existing_cells}

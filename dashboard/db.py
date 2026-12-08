@@ -1,5 +1,4 @@
 import os
-from datetime import datetime, timezone
 
 import psycopg2
 import psycopg2.extras
@@ -511,6 +510,17 @@ def insert_events(rows):
             if (row["slot_id"], row["cell_id"], row["event_type"], row["timestamp"])
             not in existing
         ]
+        # A database that still carries the per-row coherence trigger (V40)
+        # validates each row as it is inserted, so a submit that swaps the cell on
+        # a slot must write the old cell's disconnection before the new cell's
+        # connection, whatever order the grid listed the cells in. Harmless under
+        # the deferred check of V45.
+        new_rows.sort(
+            key=lambda row: (
+                row["timestamp"],
+                0 if row["event_type"] == "disconnection" else 1,
+            )
+        )
         if new_rows:
             psycopg2.extras.execute_batch(
                 cur,
@@ -876,9 +886,3 @@ def parse_board_channel(slot_code):
         return board, channel
     except (StopIteration, ValueError, AttributeError):
         return None
-
-
-def to_timestamptz(d, event_type):
-    if event_type in {"connection", "association"}:
-        return datetime(d.year, d.month, d.day, 0, 0, 0, tzinfo=timezone.utc)
-    return datetime(d.year, d.month, d.day, 23, 59, 59, tzinfo=timezone.utc)
