@@ -158,7 +158,7 @@ def load_groups_full():
             FROM solar_cell_group g
             JOIN solar_cell_group_type gt ON gt.id = g.group_type_id
             LEFT JOIN scientist mfr ON mfr.id = g.manufacturer_id
-            LEFT JOIN solar_cell rep ON rep.id = g.cell_id
+            LEFT JOIN solar_cell rep ON rep.id = g.solar_cell_id
             ORDER BY g.name
             """
         )
@@ -674,7 +674,7 @@ def insert_group(name, group_type_id, fabrication_date, manufacturer_id, notes):
 def update_group_cell_id(group_id, cell_id):
     with get_connection() as conn, conn.cursor() as cur:
         cur.execute(
-            "UPDATE solar_cell_group SET cell_id = %s WHERE id = %s",
+            "UPDATE solar_cell_group SET solar_cell_id = %s WHERE id = %s",
             (cell_id, group_id),
         )
         conn.commit()
