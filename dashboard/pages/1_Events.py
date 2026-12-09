@@ -273,7 +273,6 @@ def _render_datetime_picker(prefix, default_time):
             "Event date and time",
             value=None,
             step=timedelta(minutes=1),
-            format="YYYY-MM-DD HH:mm",
             key=f"{prefix}_event_date",
         )
     with col_btn:
@@ -744,7 +743,6 @@ def _render_setup_tab():
         "connect_date": st.column_config.DatetimeColumn(
             "Connect date",
             required=True,
-            format="YYYY-MM-DD HH:mm",
             step=timedelta(minutes=1),
         ),
         "board": st.column_config.SelectboxColumn(
@@ -792,7 +790,6 @@ def _render_setup_tab():
         ),
         "disconnect_date": st.column_config.DatetimeColumn(
             "Disconnect date",
-            format="YYYY-MM-DD HH:mm",
             step=timedelta(minutes=1),
         ),
     }
